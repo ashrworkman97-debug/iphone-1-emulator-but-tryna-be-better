@@ -148,6 +148,7 @@ SNAP_SIZE_GUARD(s5l_usbotg_t,      4,     "snap_usbotg");
  * access and unknown-offset accounting, and the work/refusal counters. */
 SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
+SNAP_SIZE_GUARD(s5l_fmc_t,          48,   "snap_fmc");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -221,7 +222,8 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
 /* +232 bytes add the two host-only I2S transmit streams and the heap-owned PCM
  * ring's pointer and counters (232). Never serialised: snap_apply() resets the
  * streams, the ring belongs to the live frontend. Byte format unchanged. */
-SNAP_SIZE_GUARD(s5l8900_t,         127728, "snap_mach");
+/* The 48-byte serialized FMC state is inserted beside the DMA devices. */
+SNAP_SIZE_GUARD(s5l8900_t,         127776, "snap_mach");
 #endif
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1105,6 +1107,41 @@ static void snap_nor(sn_io_t *io, s5l_nor_t *n) {
  * `nor.data` and `stubs[].regs`/`stubs[].name` (host allocations / string
  * literals). ram_base/ram_size live in GEOM.
  */
+static bool fmc_state_valid(const s5l_fmc_t *f) {
+    if (!f || f->phase > S5L_FMC_PHASE_DATA_READY ||
+        (f->selected_bank != 0u && f->selected_bank != 0xffu) ||
+        f->fifo_count > S5L_FMC_ID_BYTES ||
+        f->fifo_pos > S5L_FMC_ID_BYTES)
+        return false;
+    if (f->phase == S5L_FMC_PHASE_DATA_READY) {
+        if (!((f->fifo_count == S5L_FMC_ID_BYTES && f->fifo_pos == 0u) ||
+              (f->fifo_count == 0u && f->fifo_pos == S5L_FMC_ID_BYTES)))
+            return false;
+    } else if (f->fifo_count != 0u || f->fifo_pos != 0u) {
+        return false;
+    }
+    if (f->phase == S5L_FMC_PHASE_ADDRESS_DONE &&
+        (f->status & S5L_FMC_STATUS_ADDR_DONE) == 0u)
+        return false;
+    if (f->phase == S5L_FMC_PHASE_ADDRESS_ACKED &&
+        (f->status & S5L_FMC_STATUS_ADDR_DONE) != 0u)
+        return false;
+    if ((f->status & ~(S5L_FMC_STATUS_BANK0_READY |
+                       S5L_FMC_STATUS_ADDR_DONE |
+                       S5L_FMC_STATUS_DATA_READY)) != 0u)
+        return false;
+    return true;
+}
+
+static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
+    F32(f->config); F32(f->control); F32(f->command); F32(f->address);
+    F32(f->address_count); F32(f->data_count); F32(f->status);
+    F32(f->fifo_word); F32(f->reads); F32(f->writes); F32(f->rejected);
+    F8(f->phase); F8(f->selected_bank); F8(f->fifo_count); F8(f->fifo_pos);
+    if (sn_reading(io) && io->err == SNAP_OK && !fmc_state_valid(f))
+        io->err = SNAP_ERR_CORRUPT;
+}
+
 static void snap_mach(sn_io_t *io, s5l8900_t *m) {
     snap_uart(io, &m->uart0);
     /* uart4, the PPP line, immediately after the console — the same visitor
@@ -1147,6 +1184,7 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
      * SNAPSHOT_VERSION's v14 note. */
     for (unsigned i = 0; i < S5L8900_DMAC_COUNT; i++)
         snap_pl080(io, &m->dmac[i]);
+    snap_fmc(io, &m->fmc);
 
     F64(m->unmapped_reads);
     F64(m->unmapped_writes);
