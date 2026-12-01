@@ -1,5 +1,6 @@
 import {track} from './analytics.js';
 import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, PROFILE_VERSION} from './storage.js';
+import {stageIpa, listStagedIpas, getStagedIpa, removeStagedIpa} from './ipa-storage.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('screen'), context = canvas.getContext('2d', {alpha:false});
@@ -47,6 +48,7 @@ function controls() {
   $('reset').disabled = saving || !profileOwned;
   $('recover').disabled = saving || !profileOwned;
   $('offline').disabled = !ready || preparingOffline || !('serviceWorker' in navigator);
+  $('storage').disabled = !ready || saving;
   canvas.style.pointerEvents = ready && !paused ? '' : 'none';
 }
 function fail(error) {
@@ -280,6 +282,137 @@ function download(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+
+let storageMode = 'friendly';
+function setStorageMode(mode) {
+  storageMode = mode === 'full' ? 'full' : 'friendly';
+  const full = storageMode === 'full';
+  $('storage-full-mode').setAttribute('aria-pressed', String(full));
+  $('storage-friendly-mode').setAttribute('aria-pressed', String(!full));
+  $('storage-full').hidden = !full;
+  $('storage-friendly').hidden = full;
+}
+function formatStorageBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`;
+  return `${(bytes / 1073741824).toFixed(2)} GB`;
+}
+async function refreshIpaShelf() {
+  const entries = await listStagedIpas();
+  const list = $('ipa-list');
+  list.replaceChildren();
+  $('ipa-count').textContent = `${entries.length} IPA ${entries.length === 1 ? 'package' : 'packages'} stored in this browser.`;
+  $('ipa-full-count').textContent = String(entries.length);
+  $('ipa-empty').hidden = entries.length > 0;
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    item.className = 'ipa-list-item';
+    const info = document.createElement('div');
+    info.className = 'ipa-file-info';
+    const name = document.createElement('strong');
+    name.textContent = entry.name;
+    const meta = document.createElement('span');
+    meta.textContent = `${formatStorageBytes(entry.size)} · Added ${new Date(entry.savedAt).toLocaleString()}`;
+    info.append(name, meta);
+    const actions = document.createElement('div');
+    actions.className = 'ipa-file-actions';
+    const exportButton = document.createElement('button');
+    exportButton.type = 'button';
+    exportButton.className = 'text-button ipa-action';
+    exportButton.textContent = 'Download';
+    exportButton.addEventListener('click', async () => {
+      try {
+        const stored = await getStagedIpa(entry.id);
+        if (!stored?.blob) throw new Error('The staged IPA is no longer available.');
+        download(stored.blob, stored.name);
+      } catch (error) {
+        $('ipa-status').textContent = `Could not download ${entry.name}: ${describeError(error)}`;
+      }
+    });
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'text-button ipa-action';
+    deleteButton.textContent = 'Remove';
+    deleteButton.addEventListener('click', async () => {
+      try {
+        await removeStagedIpa(entry.id);
+        await refreshIpaShelf();
+        $('ipa-status').textContent = `${entry.name} was removed from browser storage.`;
+      } catch (error) {
+        $('ipa-status').textContent = `Could not remove ${entry.name}: ${describeError(error)}`;
+      }
+    });
+    actions.append(exportButton, deleteButton);
+    item.append(info, actions);
+    list.append(item);
+  }
+}
+async function addIpaFile(file) {
+  if (!file) return;
+  $('ipa-status').textContent = 'Checking the IPA archive…';
+  $('ipa-dropzone').classList.remove('is-dragging');
+  try {
+    await stageIpa(file);
+    await refreshIpaShelf();
+    $('ipa-status').textContent = `${file.name} was saved in this browser. It is staged, not installed: guest filesystem installation is not connected yet.`;
+    track('IPA staged');
+  } catch (error) {
+    $('ipa-status').textContent = `Could not stage this IPA: ${describeError(error)}`;
+  }
+}
+
+$('storage').addEventListener('click', async () => {
+  const opening = $('storage-panel').hidden;
+  $('storage-panel').hidden = !opening;
+  $('storage').setAttribute('aria-expanded', String(opening));
+  if (opening) {
+    setStorageMode(storageMode);
+    try { await refreshIpaShelf(); }
+    catch (error) { $('ipa-status').textContent = `Browser storage is unavailable: ${describeError(error)}`; }
+  }
+});
+$('storage-close').addEventListener('click', () => {
+  $('storage-panel').hidden = true;
+  $('storage').setAttribute('aria-expanded', 'false');
+});
+$('storage-full-mode').addEventListener('click', () => setStorageMode('full'));
+$('storage-friendly-mode').addEventListener('click', () => setStorageMode('friendly'));
+$('ipa-input').addEventListener('change', event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  addIpaFile(file);
+});
+const ipaDropzone = $('ipa-dropzone');
+ipaDropzone.addEventListener('keydown', event => {
+  if (event.target === ipaDropzone && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    $('ipa-input').click();
+  }
+});
+ipaDropzone.addEventListener('dragover', event => {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  ipaDropzone.classList.add('is-dragging');
+});
+ipaDropzone.addEventListener('dragleave', event => {
+  if (!event.relatedTarget || !ipaDropzone.contains(event.relatedTarget))
+    ipaDropzone.classList.remove('is-dragging');
+});
+ipaDropzone.addEventListener('drop', event => {
+  event.preventDefault();
+  ipaDropzone.classList.remove('is-dragging');
+  const files = [...(event.dataTransfer?.files || [])];
+  if (files.length !== 1) {
+    $('ipa-status').textContent = files.length ? 'Drop one IPA package at a time.' : 'No file was dropped.';
+    return;
+  }
+  addIpaFile(files[0]);
+});
+window.addEventListener('dragover', event => event.preventDefault());
+window.addEventListener('drop', event => event.preventDefault());
+setStorageMode('friendly');
+
 $('save').addEventListener('click', () => save(true));
 // Updates wait for every phone tab to close, so a running guest keeps one
 // matching shell/manifest/WASM bundle. Keep this notice separate from save status.

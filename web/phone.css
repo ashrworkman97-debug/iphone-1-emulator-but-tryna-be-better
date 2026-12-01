@@ -155,6 +155,123 @@ button:disabled { cursor: default; }
 #import { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 #import:disabled { cursor: default; }
 .control-divider { width: 1px; height: 12px; margin: 0 4px; background: #d7d3cc; }
+
+.storage-panel {
+  width: 100%;
+  margin: 12px auto 0;
+  padding: 14px;
+  border: 1px solid #dedad2;
+  border-radius: 12px;
+  background: #fffefa;
+  text-align: left;
+  box-shadow: 0 5px 18px #25231b0a;
+}
+.storage-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.storage-header h2 { margin: 0; color: #292823; font-size: 15px; font-weight: 650; }
+.storage-header p { margin: 4px 0 0; color: #858078; font-size: 11px; line-height: 1.5; }
+.storage-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: 13px 0;
+  padding: 3px;
+  border-radius: 8px;
+  background: #eeece7;
+}
+.storage-mode button {
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #77736c;
+  font-size: 11px;
+  cursor: pointer;
+}
+.storage-mode button[aria-pressed="true"] {
+  background: #fff;
+  color: #282825;
+  box-shadow: 0 1px 3px #00000017;
+}
+.storage-mode button:focus-visible { outline: 2px solid #5186c0; outline-offset: 2px; }
+.storage-view { min-width: 0; }
+.ipa-dropzone {
+  position: relative;
+  display: flex;
+  min-height: 156px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 7px;
+  padding: 18px;
+  border: 2px dashed #c9c4b9;
+  border-radius: 10px;
+  background: #faf9f5;
+  color: #77736c;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.ipa-dropzone:hover, .ipa-dropzone.is-dragging {
+  border-color: #648bb5;
+  background: #f0f5fa;
+}
+.ipa-dropzone:focus-visible { outline: 2px solid #5186c0; outline-offset: 3px; }
+.ipa-dropzone strong { color: #33312c; font-size: 14px; }
+.ipa-dropzone > span:not(.ipa-drop-icon) { font-size: 11px; }
+.ipa-drop-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e9e6df;
+  color: #6e6a63;
+  font-size: 21px;
+  line-height: 1;
+}
+#ipa-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ipa-status { min-height: 34px; margin: 10px 1px 0; color: #77736c; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.storage-count { margin: 4px 1px 0; color: #aaa49b; font-size: 10px; }
+.storage-notice {
+  padding: 11px 12px;
+  border: 1px solid #e7e2d8;
+  border-radius: 8px;
+  background: #f8f6f1;
+}
+.storage-notice strong { color: #554f44; font-size: 11px; }
+.storage-notice p { margin: 5px 0 0; color: #7d776d; font-size: 11px; line-height: 1.6; }
+.storage-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 6px; }
+.storage-list-heading h3 { margin: 0; color: #4d4941; font-size: 12px; }
+.storage-empty { margin: 8px 1px; color: #99938a; font-size: 11px; }
+.ipa-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.ipa-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px;
+  border: 1px solid #e9e6df;
+  border-radius: 8px;
+}
+.ipa-file-info { display: grid; min-width: 0; gap: 3px; }
+.ipa-file-info strong { overflow: hidden; color: #45423b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.ipa-file-info span { color: #99938a; font-size: 10px; }
+.ipa-file-actions { display: flex; flex: 0 0 auto; gap: 2px; }
+.ipa-action { min-height: 30px; padding: 5px 7px; font-size: 10px; }
+@media (max-width: 360px) {
+  .ipa-list-item { align-items: flex-start; flex-direction: column; }
+  .ipa-file-actions { align-self: flex-end; }
+}
+
 .help-panel { margin: 10px auto 0; border-top: 1px solid #d9d5ce88; text-align: left; }
 summary { cursor: pointer; font-size: 11px; color: #858078; list-style: none; }
 summary::-webkit-details-marker { display: none; }

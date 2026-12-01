@@ -92,9 +92,45 @@
           Import
           <input id="import" type="file" accept=".snap,.gz,.iphone,application/octet-stream,application/gzip" aria-label="Import a saved iPhone" disabled>
         </label>
+        <button id="storage" class="text-button" disabled aria-controls="storage-panel" aria-expanded="false">Storage</button>
         <button id="reset" class="text-button" disabled>Reset</button>
         <button id="offline" class="text-button" disabled>Keep offline</button>
       </div>
+      <section id="storage-panel" class="storage-panel" aria-labelledby="storage-title" hidden>
+        <header class="storage-header">
+          <div>
+            <h2 id="storage-title">iPhone Storage</h2>
+            <p>Choose how you want to add app packages.</p>
+          </div>
+          <button id="storage-close" class="text-button" type="button">Close</button>
+        </header>
+        <div class="storage-mode" role="group" aria-label="Storage mode">
+          <button id="storage-full-mode" type="button" aria-pressed="false">Full Access</button>
+          <button id="storage-friendly-mode" type="button" aria-pressed="true">User Friendly</button>
+        </div>
+        <div id="storage-friendly" class="storage-view">
+          <label id="ipa-dropzone" class="ipa-dropzone" for="ipa-input" tabindex="0">
+            <span class="ipa-drop-icon" aria-hidden="true">↓</span>
+            <strong>Drop an IPA here</strong>
+            <span>or choose an .ipa file</span>
+            <input id="ipa-input" type="file" accept=".ipa,application/zip,application/octet-stream" aria-label="Choose an IPA file">
+          </label>
+          <p id="ipa-status" class="ipa-status" role="status" aria-live="polite">Your IPA will be saved in this browser. It will not be installed until guest filesystem support is connected.</p>
+          <p id="ipa-count" class="storage-count"></p>
+        </div>
+        <div id="storage-full" class="storage-view" hidden>
+          <div class="storage-notice">
+            <strong>Guest filesystem access is not connected yet.</strong>
+            <p>Full Access will expose the emulated iPhone's files when its writable storage bridge is ready. Packages listed here are staged in this browser, not on the phone's disk.</p>
+          </div>
+          <div class="storage-list-heading">
+            <h3>Staged IPA packages</h3>
+            <span id="ipa-full-count" class="storage-count"></span>
+          </div>
+          <p id="ipa-empty" class="storage-empty">No IPA packages have been staged.</p>
+          <ul id="ipa-list" class="ipa-list" aria-label="Staged IPA packages"></ul>
+        </div>
+      </section>
       <details id="help" class="help-panel">
         <summary>Getting around <span aria-hidden="true">+</span></summary>
         <div class="help-content">
