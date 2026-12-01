@@ -11,6 +11,7 @@ static unsigned passed, failed;
 
 static void prepare_bank(s5l_fmc_t *f) {
     s5l_fmc_reset(f);
+    s5l_fmc_write(f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
     s5l_fmc_write(f, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
     s5l_fmc_write(f, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_RESET);
 }
@@ -102,6 +103,7 @@ static void test_machine_mmio_and_snapshot(void) {
         return;
     }
     const uint32_t base = S5L8900_FMC_BASE;
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_RESET);
     CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
@@ -119,6 +121,47 @@ static void test_machine_mmio_and_snapshot(void) {
         CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
               S5L_FMC_STATUS_BANK0_READY,
               "checkpoint did not preserve FMC status");
+    }
+    free(saved);
+
+    /* Continue the unchanged register sequence and checkpoint with the ID
+     * sitting unread in the data FIFO. Restore must preserve both the status
+     * latch and the exact next word the guest is waiting to consume. */
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS, 0xff0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDR_COUNT, 0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDRESS, 0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_ADDR_DONE, "machine FMC address phase failed");
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 3u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_ID);
+    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_DATA_READY, "machine FMC data phase failed");
+
+    saved = NULL;
+    saved_len = 0;
+    st = snapshot_save_mem(&m, &saved, &saved_len);
+    CHECK(st == SNAP_OK && saved && saved_len != 0u,
+          "mid-READ-ID snapshot could not be saved");
+    if (st == SNAP_OK && saved) {
+        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) ==
+              S5L_FMC_NAND_ID, "pre-restore READ ID FIFO returned wrong data");
+        m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
+                      S5L_FMC_STATUS_DATA_READY);
+        CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
+              "mid-READ-ID snapshot did not restore");
+        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
+              S5L_FMC_STATUS_DATA_READY,
+              "mid-READ-ID status was not restored");
+        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) ==
+              S5L_FMC_NAND_ID,
+              "restored READ ID FIFO did not return the pending ID word");
     }
     free(saved);
     s5l8900_free(&m);
