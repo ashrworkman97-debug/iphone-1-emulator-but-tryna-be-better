@@ -19,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "arm.h"
+#include "fmc.h"
 
 /* ------------------------------------------------------------ memory map
  *
@@ -128,6 +129,9 @@
 #define S5L8900_I2S1_BASE   0x3cd00000u
 #define S5L8900_I2S_COUNT   2u
 #define S5L8900_DEV_SIZE    0x00001000u   /* per-peripheral window */
+/* M68 NAND Flash Memory Controller, from the shipped 1A543a device tree. */
+#define S5L8900_FMC_BASE     0x38a00000u
+#define S5L8900_IRQ_FMC      20u
 
 /*
  * The three SPI controllers, confirmed the same two ways GPIO was.
@@ -4069,6 +4073,9 @@ typedef struct {
     s5l_usbotg_t usbotg;
     /* The two PL080 DMA controllers, /arm-io/dmac0 and /arm-io/dmac1. */
     s5l_pl080_t dmac[S5L8900_DMAC_COUNT];
+    /* The M68 flash controller. Its first measured production path is reset
+     * and bank-0 READ ID; page I/O is intentionally not fabricated yet. */
+    s5l_fmc_t   fmc;
     s5l_nor_t   nor;
     /* Physical base of the NOR window. Defaults to S5L8900_NOR_BASE (the
      * synthetic aperture N82 needs); M68 overrides it with the genuine
