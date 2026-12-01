@@ -19,12 +19,14 @@ if any((web / name).exists() for name in seed_files):
         raise SystemExit('Incomplete browser instruction seed; rebuild before packaging offline')
     files.extend(seed_files)
 template = (web / 'service-worker.template.js').read_text()
-digest = hashlib.sha256(template.encode())
-for name in files:
-    digest.update(name.encode())
-    digest.update((web / name).read_bytes())
-version = digest.hexdigest()[:24]
 hashes = {name: hashlib.sha256((web / name).read_bytes()).hexdigest() for name in files}
+# The bundle version commits to every filename and each complete file hash.
+# This is content-addressed while avoiding a second read of large WASM assets.
+digest = hashlib.sha256(template.encode())
+for name, content_hash in hashes.items():
+    digest.update(name.encode())
+    digest.update(bytes.fromhex(content_hash))
+version = digest.hexdigest()[:24]
 output = template.replace('__VERSION__', version).replace('__FILES__', json.dumps(hashes))
 (web / 'service-worker.js').write_text(output)
 print('Offline bundle:', version)
