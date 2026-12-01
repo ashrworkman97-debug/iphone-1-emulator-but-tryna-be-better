@@ -6,7 +6,7 @@
 
 static unsigned passed, failed;
 #define CHECK(c, msg) do { \
-    if (c) passed++; else { failed++; printf("FAIL %s:%d: %s\\n", __func__, __LINE__, msg); } \
+    if (c) passed++; else { failed++; printf("FAIL %s:%d: %s\n", __func__, __LINE__, msg); } \
 } while (0)
 
 static void prepare_bank(s5l_fmc_t *f) {
@@ -131,6 +131,6 @@ int main(void) {
     test_invalid_sequence_fails_closed();
     test_reset_aborts_inflight_read();
     test_machine_mmio_and_snapshot();
-    printf("FMC: %u passed, %u failed\\n", passed, failed);
+    printf("FMC: %u passed, %u failed\n", passed, failed);
     return failed ? 1 : 0;
 }
