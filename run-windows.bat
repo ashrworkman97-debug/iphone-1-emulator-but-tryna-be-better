@@ -9,6 +9,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
+node -e "if (Number(process.versions.node.split('.')[0]) < 18) process.exit(1)"
+if errorlevel 1 (
+    echo Node.js 18 or newer is required. Detected version:
+    node --version
+    pause
+    exit /b 1
+)
+
 for %%F in (web\index.html web\dist\emu.js web\dist\emu.wasm web\manifest.json tools\web-server.mjs) do (
     if not exist "%%F" (
         echo Required emulator file is missing: %%F
