@@ -189,7 +189,10 @@
  *      only thing in this machine that can distinguish "the guest never
  *      programmed a transfer" from "it programmed one and this model refused
  *      it", and refused_flow/width/chain/softreq/endian name which refusal. */
-#define SNAPSHOT_VERSION   39u
+/* v40 appends the M68 FMC register/command/FIFO state to MACH. A snapshot can
+ * resume between address completion and the READ ID FIFO read, so the phase
+ * and FIFO position are real guest-visible state rather than derivable data. */
+#define SNAPSHOT_VERSION   40u
 
 typedef enum {
     SNAP_OK = 0,
