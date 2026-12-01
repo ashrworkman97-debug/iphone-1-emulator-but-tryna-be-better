@@ -90,8 +90,10 @@ single-bank bring-up path: controller reset, NAND reset/bank-ready status,
 READ ID address completion, W1C acknowledgements, and the four-byte ID FIFO.
 The selected ID is `0x2555d5ec`, the value reported for an original
 `iPhone1,1` NAND in the October 1, 2007 IORegistry capture
-([source](https://pastebin.ca/722364)). The guest-visible controller phase,
-FIFO position, and diagnostic counters are included in snapshot version 40.
+([source](https://pastebin.ca/722364)). For this first gate, READ ID returns that
+profile's ID from the FMC model; it is not yet reading page data from the raw
+`nand_t` backing. The guest-visible controller phase, FIFO position, and
+diagnostic counters are included in snapshot version 40.
 
 This is intentionally a **one-bank READ ID prototype**, matching the first
 implementation gate above. It does not yet model the second physical bank,
