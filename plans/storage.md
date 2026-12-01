@@ -83,6 +83,26 @@ driver reads the word from `+0x80` and acknowledges completion. Its bundled
 must be confirmed from the selected entry and the driver's published properties;
 the raw helper's default page/block constants are not sufficient evidence.
 
+## First controller slice landed
+
+The core now decodes the M68 FMC at `0x38a00000` and models the observed
+single-bank bring-up path: controller reset, NAND reset/bank-ready status,
+READ ID address completion, W1C acknowledgements, and the four-byte ID FIFO.
+The selected ID is `0x2555d5ec`, the value reported for an original
+`iPhone1,1` NAND in the October 1, 2007 IORegistry capture
+([source](https://pastebin.ca/722364)). The guest-visible controller phase,
+FIFO position, and diagnostic counters are included in snapshot version 40.
+
+This is intentionally a **one-bank READ ID prototype**, matching the first
+implementation gate above. It does not yet model the second physical bank,
+page/OOB reads, ECC, DMA transfers, erase/program commands, persistent NAND
+backing, Apple VFL/FTL initialization, or a mounted filesystem. Unknown
+operations remain incomplete instead of returning fabricated success. The
+new `test_fmc` target covers reset, status acknowledgement, the measured
+READ ID sequence, invalid requests, reset during a transfer, machine MMIO
+routing, and checkpoint restore. A full CMake run and an unchanged-guest boot
+are still required before this milestone can be called guest-validated.
+
 ## Implementation gates
 
 1. **Real reset → READ ID.** Add a small FMC controller with explicit command,
