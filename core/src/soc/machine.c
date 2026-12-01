@@ -92,6 +92,7 @@ static const s5l_window_t DEVICE_WINDOWS[] = {
      */
     { S5L8900_DMAC0_BASE, S5L8900_DEV_SIZE,   "dmac0" },
     { S5L8900_DMAC1_BASE, S5L8900_DEV_SIZE,   "dmac1" },
+    { S5L8900_FMC_BASE,   S5L8900_DEV_SIZE,   "fmc"   },
 };
 #define NDEVICE_WINDOWS (sizeof DEVICE_WINDOWS / sizeof DEVICE_WINDOWS[0])
 
@@ -582,6 +583,8 @@ static uint32_t bus_read(void *ctx, uint32_t addr, unsigned bytes) {
          * or unaligned access to this page stays unmapped-and-counted rather
          * than being answered with a fabricated lane. */
         v = s5l_usbotg_read(&m->usbotg, addr - S5L8900_USB_OTG_BASE);
+    } else if (mmio_word(addr, bytes, S5L8900_FMC_BASE, S5L8900_DEV_SIZE)) {
+        v = s5l_fmc_read(&m->fmc, addr - S5L8900_FMC_BASE);
     } else if (mmio_word(addr, bytes, S5L8900_DMAC0_BASE, S5L8900_DEV_SIZE)) {
         /* Word accesses only: AppleARMPL080DMAC reaches this file through one
          * `ldr r0,[off, base]` at 0xc070ecd4 and one `str r2,[off, base]` at
@@ -749,6 +752,11 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
     if (mmio_word(addr, bytes, S5L8900_USB_OTG_BASE, S5L8900_DEV_SIZE)) {
         note_device(m, addr, val, true);
         s5l_usbotg_write(&m->usbotg, addr - S5L8900_USB_OTG_BASE, val);
+        return;
+    }
+    if (mmio_word(addr, bytes, S5L8900_FMC_BASE, S5L8900_DEV_SIZE)) {
+        note_device(m, addr, val, true);
+        s5l_fmc_write(&m->fmc, addr - S5L8900_FMC_BASE, val);
         return;
     }
     /*
@@ -1509,6 +1517,7 @@ bool s5l8900_init_soc(s5l8900_t *m, uint32_t ram_base, uint32_t ram_size) {
     s5l_usbotg_reset(&m->usbotg);
     for (unsigned i = 0; i < S5L8900_DMAC_COUNT; i++)
         s5l_pl080_reset(&m->dmac[i]);
+    s5l_fmc_reset(&m->fmc);
     /* Refresh in the guest's own time: the CLCD is ticked with timebase ticks,
      * so the period is expressed in them. */
     m->clcd.frame_ticks = m->tb_hz / S5L_CLCD_REFRESH_HZ;
