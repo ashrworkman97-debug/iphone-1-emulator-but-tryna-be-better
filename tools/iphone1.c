@@ -3,6 +3,7 @@
 #include "bringup.h"
 #include "lzss.h"
 #include "snapshot.h"
+#include "storage.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -254,7 +255,7 @@ int main(int argc,char **argv) {
     uint32_t break_pc=0; uint64_t trace_from=UINT64_MAX; unsigned trace_last=256;
     uint32_t dump[8]; unsigned dump_n=0;
     const char *unmatch[16]; unsigned unmatch_n=0; uint64_t shot_every=0; uint32_t mmio_watch=0;
-    const char *load_path = NULL, *save_path = NULL, *dump_ram = NULL;
+    const char *load_path = NULL, *save_path = NULL, *nand_path = NULL, *dump_ram = NULL;
     const char *audio_wav = NULL; FILE *wav = NULL; uint64_t wav_frames = 0;
     uint64_t save_step = UINT64_MAX;
     input_event_t events[128]; unsigned event_n = 0;
@@ -280,6 +281,7 @@ int main(int argc,char **argv) {
             save_path = argv[++i];
         }
         else if (!strcmp(argv[i],"--load")&&i+1<argc) load_path=argv[++i];
+        else if (!strcmp(argv[i],"--nand")&&i+1<argc) nand_path=argv[++i];
         else if (!strcmp(argv[i],"--audio-wav")&&i+1<argc) audio_wav=argv[++i];
         else if (!strcmp(argv[i],"--at")&&i+2<argc) {
             input_event_t e = { .step = strtoull(argv[++i], NULL, 0) };
@@ -373,6 +375,29 @@ int main(int argc,char **argv) {
     if (!s5l_board_init(b,&m,ram_mb?ram_mb<<20:0)) {
         fprintf(stderr,"machine init failed (RAM may overlap a device window)\n");
         return 1;
+    }
+    if (nand_path) {
+        FILE *nf = fopen(nand_path, "rb");
+        if (nf) {
+            fclose(nf);
+            storage_status_t ns = storage_load_sparse_nand(m.nand, nand_path);
+            if (ns != STORAGE_OK) {
+                fprintf(stderr, "NAND load failed (%s): %s\\n",
+                        nand_path, storage_strerror(ns));
+                s5l8900_free(&m); free(k.p); free(d.p); free(rd.p);
+                return 1;
+            }
+            fprintf(stderr, "loaded sparse NAND %s: %zu materialized pages\\n",
+                    nand_path, nand_sparse_allocated_pages(m.nand));
+        } else if (errno == ENOENT) {
+            fprintf(stderr, "starting with erased NAND; first save will create %s\\n",
+                    nand_path);
+        } else {
+            fprintf(stderr, "cannot read NAND image %s: %s\\n",
+                    nand_path, strerror(errno));
+            s5l8900_free(&m); free(k.p); free(d.p); free(rd.p);
+            return 1;
+        }
     }
     m.trace_devices=trace; m.mtz1.trace=trace; m.mmio_watch_page=mmio_watch;
     s5l_os1_request_t q={k.p,k.n,d.p,d.n,rd.p,rd.n,cmd,fb,vd,b->lcd_width,b->lcd_height,debug,
