@@ -682,6 +682,9 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
     if (in_power(addr, bytes)) {
         note_device(m, addr, val, true);
         s5l_power_write(&m->power, addr - S5L8900_POWER_BASE, val);
+        if (m->camera_sensor)
+            s5l_mt9d112_power_domain(m->camera_sensor,
+                (m->power.state & MT9D112_POWER_MASK) == 0u);
         return;
     }
     if (in_mbx(addr, bytes)) {
