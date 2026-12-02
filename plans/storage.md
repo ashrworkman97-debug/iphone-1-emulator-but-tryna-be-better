@@ -17,8 +17,8 @@ support or change the default starting phone yet.
 | Component | Evidence and current limitation |
 | --- | --- |
 | Raw NAND | `nand_sparse_t` now represents the full two-bank, 4 GiB-class geometry with implicit erased pages, lazy data/OOB pages, 1-to-0 programming, erase and bad-block state. The older dense `nand_t` remains for small tests. |
-| NAND persistence | The existing `storage.c` dense-image container is unchanged and cannot persist the sparse multi-gigabyte device. Browser/native sparse-page persistence is still missing. |
-| Guest controller | The M68 machine owns a sparse NAND store, routes FMC FIFO reads to it, and includes FMC page-read/FIFO progress in snapshot v41. The page-read sequence is currently protocol-modelled, not yet validated by an unchanged iPhone OS boot. |
+| NAND persistence | `storage.c` now has transactional sparse file and memory-image APIs. The browser stores the NAND image beside its checkpoint in one IndexedDB record and exports both as `.iphone`. Native frontend startup/save wiring remains. |
+| Guest controller | The M68 machine owns a sparse NAND store, routes FMC read/program/erase FIFO transactions to it, and includes transfer state in snapshot v45. Page transactions are based on the related S5L driver and remain unvalidated by an unchanged iPhone OS boot. |
 | Host VFL/FTL | Absent, explicitly deferred by `nand.h`. Raw page tests are not guest storage integration tests. |
 | Guest stack | Kernel prelink personalities include `AppleS5L8900XFMC`, `IOFlashStorage`, `AppleNANDFTL`, `IOBlockStorageDriver`, partition schemes and `IOMediaBSDClient`. |
 | Boot path | `bringup_os1.c` copies the entire RAM disk into DRAM and places subsequent boot reservations above it. The workaround consumes wired guest memory. |
@@ -203,10 +203,14 @@ replaces the live sparse device. Saving uses the existing same-directory
 temporary-file/atomic-replace path. Native round-trip, bad-block, checksum
 corruption, and transactional-load tests are included.
 
-The native persistence API is not yet wired to the emulator frontends, and the
-browser does not yet load/save these pages through IndexedDB. A new emulator
-process still starts with erased RAM-backed sparse NAND unless its host layer
-loads a saved image first. Do not use the dense whole-image container for the
+The browser frontend now captures the sparse NAND image synchronously beside
+the CPU/device snapshot, then writes both into the same IndexedDB record. On
+startup it imports NAND before snapshot restore so the media fingerprint check
+runs against the matching flash. Export produces a single \`.iphone\` file with
+both components; import restores both, and raw v39 snapshots remain importable
+as erased-media legacy saves. The browser currently caps the complete backup at
+512 MiB. The native CLI/frontend still needs to call the sparse save/load APIs
+at startup and shutdown. Do not use the dense whole-image container for the
 physical device or regress to eager multi-gigabyte allocation.
 
 A CPU/device checkpoint carries NAND geometry and the committed-media
