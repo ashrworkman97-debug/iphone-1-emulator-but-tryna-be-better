@@ -644,21 +644,22 @@ uint8_t *emu_save_snapshot(void) {
         set_error("machine is not initialized");
         return NULL;
     }
-    snapshot_status_t status = snapshot_save_mem(&machine, &saved_snapshot,
-                                                 &saved_snapshot_size);
-    if (status == SNAP_OK)
-        status = (snapshot_status_t)storage_encode_sparse_nand(
+    snapshot_status_t snapshot_status =
+        snapshot_save_mem(&machine, &saved_snapshot, &saved_snapshot_size);
+    storage_status_t media_status = STORAGE_OK;
+    if (snapshot_status == SNAP_OK)
+        media_status = storage_encode_sparse_nand(
             machine.nand, &saved_nand_image, &saved_nand_image_size);
-    if (status != SNAP_OK) {
+    if (snapshot_status != SNAP_OK || media_status != STORAGE_OK) {
         free(saved_snapshot);
         saved_snapshot = NULL;
         saved_snapshot_size = 0u;
         free(saved_nand_image);
         saved_nand_image = NULL;
         saved_nand_image_size = 0u;
-        set_error(status <= SNAP_ERR_NOMEM
-                  ? snapshot_strerror(status)
-                  : storage_strerror((storage_status_t)status));
+        set_error(snapshot_status != SNAP_OK
+                  ? snapshot_strerror(snapshot_status)
+                  : storage_strerror(media_status));
     }
     return saved_snapshot;
 }
