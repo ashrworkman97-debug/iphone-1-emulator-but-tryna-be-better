@@ -197,7 +197,8 @@
 /* v44 records NAND geometry and committed-media fingerprint in GEOM so a
  * CPU/device checkpoint cannot be restored over different flash contents. */
 /* v45 records the NAND READ command needed to leave status after program/erase. */
-#define SNAPSHOT_VERSION   45u
+/* v46 appends the MT9D112 sensor register bank and in-flight I2C transfer state. */
+#define SNAPSHOT_VERSION   46u
 
 typedef enum {
     SNAP_OK = 0,
