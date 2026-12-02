@@ -190,9 +190,10 @@
  *      programmed a transfer" from "it programmed one and this model refused
  *      it", and refused_flow/width/chain/softreq/endian name which refusal. */
 /* v40 appends the initial M68 FMC register/READ-ID state to MACH. */
-/* v41 extends FMC snapshots with NAND page address, data/OOB FIFO progress,
- * and two-bank selection state so a guest can resume inside a page transfer. */
-#define SNAPSHOT_VERSION   41u
+/* v41 extends FMC snapshots with NAND page address and data/OOB FIFO progress. */
+/* v42 records whether READ exits status mode for the current page or starts
+ * the next page's address cycle after the prior data/OOB ranges are consumed. */
+#define SNAPSHOT_VERSION   42u
 
 typedef enum {
     SNAP_OK = 0,
