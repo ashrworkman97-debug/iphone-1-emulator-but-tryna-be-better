@@ -2116,7 +2116,11 @@ bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 #define MT9D112_RESET_DEFAULT     0x0248u
 #define MT9D112_PARALLEL_ENABLE   0x0080u
 #define MT9D112_STREAM_ENABLE     0x0004u
+#define MT9D112_HOST_FRAME_WIDTH  320u
+#define MT9D112_HOST_FRAME_HEIGHT 240u
+#define MT9D112_HOST_FRAME_BYTES  (MT9D112_HOST_FRAME_WIDTH * MT9D112_HOST_FRAME_HEIGHT * 4u)
 
+/* Host webcam pixels are transient sensor input, not guest register state. */
 #define MT9D112_GPIO_MCLK       0x0a00u
 #define MT9D112_GPIO_STANDBY   0x0a01u
 #define MT9D112_GPIO_RESET     0x0a02u
@@ -2148,6 +2152,9 @@ void     s5l_clock_write(s5l_clock_t *clock, uint32_t off, uint32_t value);
 
 typedef struct {
     uint16_t *regs;             /* 32K 16-bit register words, host allocation */
+    uint8_t *host_frame;        /* latest 320x240 RGBA sensor input, host allocation */
+    uint64_t host_frame_sequence;
+    bool host_frame_ready;
     uint16_t reg_addr;          /* current 16-bit byte address */
     uint8_t address_high;
     uint8_t write_high;
@@ -2180,6 +2187,13 @@ uint16_t s5l_mt9d112_peek(const s5l_mt9d112_t *sensor, uint16_t reg);
 bool     s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_ready(const s5l_mt9d112_t *sensor);
+bool     s5l_mt9d112_output_active(const s5l_mt9d112_t *sensor);
+bool     s5l_mt9d112_set_host_frame(s5l_mt9d112_t *sensor,
+                                     const uint8_t *rgba,
+                                     unsigned width, unsigned height);
+void     s5l_mt9d112_clear_host_frame(s5l_mt9d112_t *sensor);
+const uint8_t *s5l_mt9d112_host_frame(const s5l_mt9d112_t *sensor);
+uint64_t s5l_mt9d112_host_frame_sequence(const s5l_mt9d112_t *sensor);
 void     s5l_mt9d112_power_domain(s5l_mt9d112_t *sensor, bool enabled);
 void     s5l_mt9d112_clock_gates(s5l_mt9d112_t *sensor, uint32_t cl2_gates);
 void     s5l_mt9d112_power_pin(void *ctx, bool level);
