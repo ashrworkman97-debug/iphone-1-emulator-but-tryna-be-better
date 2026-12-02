@@ -38,6 +38,14 @@ void s5l_mt9d112_reset(s5l_mt9d112_t *sensor) {
     sensor->reading = false;
     sensor->read_low = false;
     sensor->pointer_valid = false;
+    sensor->power_on = false;
+    sensor->standby = false;
+    sensor->reset_released = false;
+    sensor->clock_enabled = false;
+    sensor->power_edges = 0u;
+    sensor->standby_edges = 0u;
+    sensor->reset_edges = 0u;
+    sensor->clock_changes = 0u;
     sensor->transactions = 0u;
     sensor->bytes_written = 0u;
     sensor->bytes_read = 0u;
@@ -61,7 +69,7 @@ void s5l_mt9d112_free(s5l_mt9d112_t *sensor) {
 
 static bool mt9d112_start(void *ctx, bool read) {
     s5l_mt9d112_t *sensor = ctx;
-    if (!sensor || !sensor->regs) return false;
+    if (!s5l_mt9d112_ready(sensor)) return false;
     sensor->reading = read;
     sensor->byte_phase = 0u;
     sensor->read_low = false;
@@ -149,4 +157,62 @@ bool s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor) {
 bool s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor) {
     return (s5l_mt9d112_peek(sensor, MT9D112_REG_RESET_CONTROL) &
             MT9D112_STREAM_ENABLE) != 0u;
+}
+
+/* GPIO levels and the MCLK pin mux are physical board signals. OpeniBoot's
+ * S5L8900 camera setup documents their exact pin IDs and ordering:
+ * power-on 0x605, standby 0xA01, reset 0xA02, MCLK function 0xA00. */
+bool s5l_mt9d112_ready(const s5l_mt9d112_t *sensor) {
+    return sensor && sensor->regs && sensor->power_on &&
+           !sensor->standby && sensor->reset_released &&
+           sensor->clock_enabled;
+}
+
+void s5l_mt9d112_power_pin(void *ctx, bool level) {
+    s5l_mt9d112_t *sensor = ctx;
+    if (!sensor || sensor->power_on == level) return;
+    sensor->power_on = level;
+    sensor->power_edges++;
+}
+
+void s5l_mt9d112_standby_pin(void *ctx, bool level) {
+    s5l_mt9d112_t *sensor = ctx;
+    if (!sensor || sensor->standby == level) return;
+    sensor->standby = level;
+    sensor->standby_edges++;
+}
+
+void s5l_mt9d112_reset_pin(void *ctx, bool level) {
+    s5l_mt9d112_t *sensor = ctx;
+    if (!sensor || sensor->reset_released == level) return;
+    sensor->reset_released = level;
+    sensor->reset_edges++;
+    if (!level && sensor->regs) {
+        /* Asserted reset returns the sensor register bank to its documented
+         * defaults, but it does not rewrite the external GPIO/clock state. */
+        memset(sensor->regs, 0,
+               MT9D112_REGISTER_WORDS * sizeof sensor->regs[0]);
+        sensor->regs[MT9D112_REG_CHIP_VERSION >> 1] = MT9D112_CHIP_VERSION;
+        sensor->regs[MT9D112_REG_RESET_CONTROL >> 1] = MT9D112_RESET_DEFAULT;
+        sensor->regs[0x3026u >> 1] = 0xff8fu;
+        sensor->regs[MT9D112_REG_I2C_ID >> 1] = 0x7a78u;
+        sensor->regs[0x3202u >> 1] = 0x0009u;
+        sensor->regs[0x3204u >> 1] = 0x0001u;
+        sensor->reg_addr = 0u;
+        sensor->address_high = 0u;
+        sensor->write_high = 0u;
+        sensor->byte_phase = 0u;
+        sensor->reading = false;
+        sensor->read_low = false;
+        sensor->pointer_valid = false;
+    }
+}
+
+void s5l_mt9d112_clock_function(s5l_mt9d112_t *sensor, unsigned function) {
+    if (!sensor) return;
+    bool enabled = function == 1u;
+    if (sensor->clock_enabled != enabled) {
+        sensor->clock_enabled = enabled;
+        sensor->clock_changes++;
+    }
 }
