@@ -705,6 +705,14 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
     if ((bytes == 1u || bytes == 2u || bytes == 4u) &&
         in_dev(addr, bytes, S5L8900_GPIO_BASE)) {
         note_device(m, addr, val, true);
+        if (m->camera_sensor && bytes == 4u &&
+            addr - S5L8900_GPIO_BASE == S5L_GPIO_FSEL) {
+            unsigned group = (val >> 16) & 0xffu;
+            unsigned bit = (val >> 8) & 0xffu;
+            if (group == 10u && bit == 0u)
+                s5l_mt9d112_clock_function(m->camera_sensor,
+                                            (val >> 1) & 0x7u);
+        }
         s5l_gpio_write(&m->gpio, addr - S5L8900_GPIO_BASE, val, bytes);
         return;
     }
