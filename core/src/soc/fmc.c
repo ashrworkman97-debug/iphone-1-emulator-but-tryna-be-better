@@ -57,8 +57,10 @@ static bool fmc_start_fifo(s5l_fmc_t *f, s5l_fmc_fifo_kind_t kind,
 }
 
 static void fmc_complete_fifo(s5l_fmc_t *f) {
-    if (f->fifo_kind == S5L_FMC_FIFO_PAGE ||
-        f->fifo_kind == S5L_FMC_FIFO_WRITE_PAGE)
+    s5l_fmc_fifo_kind_t completed_kind =
+        (s5l_fmc_fifo_kind_t)f->fifo_kind;
+    if (completed_kind == S5L_FMC_FIFO_PAGE ||
+        completed_kind == S5L_FMC_FIFO_WRITE_PAGE)
         f->page_cursor += f->fifo_count;
 
     bool page_read = f->page_operation == S5L_FMC_OP_READ;
@@ -69,7 +71,8 @@ static void fmc_complete_fifo(s5l_fmc_t *f) {
 
     if (page_read && f->page_valid) {
         f->phase = S5L_FMC_PHASE_PAGE_READ_ARMED;
-    } else if (f->page_operation == S5L_FMC_OP_PROGRAM && f->page_valid) {
+    } else if (completed_kind == S5L_FMC_FIFO_WRITE_PAGE &&
+               f->page_operation == S5L_FMC_OP_PROGRAM && f->page_valid) {
         f->phase = S5L_FMC_PHASE_PAGE_PROGRAM_ARMED;
     } else {
         f->phase = S5L_FMC_PHASE_BANK_RESET;
