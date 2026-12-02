@@ -105,7 +105,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == 0xffffff40u,
           "ready-status FIFO did not report NAND ready");
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
@@ -117,7 +117,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_PAGE_SIZE - 1u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++) {
         uint32_t expected = (uint32_t)data[word * 4u] |
             ((uint32_t)data[word * 4u + 1u] << 8) |
@@ -135,7 +135,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_SPARE_SIZE - 1u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     for (unsigned word = 0; word < NAND_DEFAULT_SPARE_SIZE / 4u; word++) {
         uint32_t expected = (uint32_t)spare[word * 4u] |
             ((uint32_t)spare[word * 4u + 1u] << 8) |
@@ -176,7 +176,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
     CHECK((s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS, "second page ready status did not read");
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
@@ -185,7 +185,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_PAGE_SIZE - 1u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
     bool all_ones = true;
     for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++)
         if (s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) != 0xffffffffu)
@@ -227,13 +227,13 @@ static void test_bank_one_maps_to_second_half(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA_BASIC);
     (void)s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 3u);
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA_BASIC);
     uint32_t word = s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO);
     got[0] = (uint8_t)word; got[1] = (uint8_t)(word >> 8);
     got[2] = (uint8_t)(word >> 16); got[3] = (uint8_t)(word >> 24);
@@ -289,7 +289,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS, "NAND status register did not report ready");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
@@ -309,7 +309,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_PAGE_SIZE - 1u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     m.bus.write32(m.bus.ctx, dmac + 0x100u, fmc + S5L_FMC_REG_FIFO);
     m.bus.write32(m.bus.ctx, dmac + 0x104u, dest);
     m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
@@ -331,7 +331,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_SPARE_SIZE - 1u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     m.bus.write32(m.bus.ctx, dmac + 0x100u, fmc + S5L_FMC_REG_FIFO);
     m.bus.write32(m.bus.ctx, dmac + 0x104u, dest + NAND_DEFAULT_PAGE_SIZE);
     m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
@@ -395,7 +395,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_PROGRAM);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page << 16);
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0x5au);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_ADDR_START);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
@@ -404,7 +404,7 @@ static void test_program_and_erase_through_dma(void) {
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_ADDR_DONE);
 
-    const uint32_t m2p_cfg = 0x00000800u | 0x00008000u | 1u;
+    const uint32_t m2p_cfg = 0x00000800u | 0x00008000u | 1u; /* Flow=1: memory -> peripheral */
     const uint32_t m2p_ctrl = (2u << 18) | (2u << 21) |
                               0x04000000u | 0x80000000u;
     m.bus.write32(m.bus.ctx, dmac + 0x030u, 1u);
@@ -503,7 +503,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS,
           "successful NAND program did not report ready status");
@@ -545,7 +545,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS,
           "successful block erase did not report ready status");
@@ -574,7 +574,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           (S5L_FMC_READY_STATUS | 1u),
           "bad-block erase did not report NAND FAIL status");
@@ -655,14 +655,14 @@ static void test_machine_mmio_and_snapshot(void) {
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     (void)m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 3u);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     uint8_t *saved = NULL;
     size_t saved_len = 0;
     snapshot_status_t st = snapshot_save_mem(&m, &saved, &saved_len);
