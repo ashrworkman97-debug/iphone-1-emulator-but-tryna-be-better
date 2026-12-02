@@ -85,6 +85,45 @@ static void test_range_bad_and_empty_program(void) {
     nand_sparse_free(&n);
 }
 
+static void test_media_fingerprint_tracks_committed_content(void) {
+    nand_sparse_t a, b;
+    CHECK(nand_sparse_init(&a, 64, 8, 4, 4));
+    CHECK(nand_sparse_init(&b, 64, 8, 4, 4));
+    uint64_t erased = nand_sparse_fingerprint(&a);
+    CHECK(erased != 0u);
+    CHECK(nand_sparse_fingerprint(&b) == erased,
+          "same geometry and erased contents need the same identity");
+
+    uint8_t data[64], spare[8];
+    memset(data, 0xf0, sizeof data);
+    memset(spare, 0xe0, sizeof spare);
+    CHECK(nand_sparse_program_page(&a, 5u, data, spare) == NAND_OK);
+    uint64_t programmed = nand_sparse_fingerprint(&a);
+    CHECK(programmed != erased,
+          "programming a sparse page must change the media identity");
+    CHECK(nand_sparse_fingerprint(&b) == erased,
+          "programming one device must not change another device's identity");
+
+    CHECK(nand_sparse_program_page(&b, 5u, data, spare) == NAND_OK);
+    CHECK(nand_sparse_fingerprint(&b) == programmed,
+          "identical page contents must have an identical media identity");
+    CHECK(nand_sparse_erase_block(&a, 1u) == NAND_OK);
+    CHECK(nand_sparse_fingerprint(&a) == erased,
+          "erasing the only programmed block must restore the erased identity");
+
+    nand_sparse_mark_bad(&a, 2u);
+    uint64_t bad = nand_sparse_fingerprint(&a);
+    CHECK(bad != erased,
+          "factory bad-block state must participate in media identity");
+    nand_sparse_mark_bad(&a, 2u);
+    CHECK(nand_sparse_fingerprint(&a) == bad,
+          "marking an already-bad block must not change identity twice");
+    CHECK(nand_sparse_fingerprint(&b) == programmed,
+          "bad-block state is per-device");
+    nand_sparse_free(&a);
+    nand_sparse_free(&b);
+}
+
 static void test_hash_growth_and_collisions(void) {
     nand_sparse_t n;
     CHECK(nand_sparse_init(&n, 8, 0, 8, 64));
@@ -110,6 +149,7 @@ int main(void) {
     test_byte_ranges_cross_data_and_oob();
     test_range_bad_and_empty_program();
     test_hash_growth_and_collisions();
+    test_media_fingerprint_tracks_committed_content();
     printf("Sparse NAND: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }
