@@ -58,7 +58,7 @@ See the [service tools](tools/legacy_services/README.md) and
 3. **Audio and video:** original system sounds (such as the lock click) now play through the modeled I2S clock, FIFO, and DMA.
    iPod music and YouTube playback have not been verified yet, and sound stutters when the emulator runs slower than real time.
    Genuine video playback remains unfinished.
-4. **Photos and Camera:** complete photo-library navigation, camera preview, capture, and saved media.
+4. **Photos and Camera:** the browser now has an explicit webcam permission flow and streams 320 × 240 RGBA frames at 8 fps through the worker into a transient WebAssembly camera-source buffer. The original guest camera sensor/controller driver and Camera Roll capture path are not connected yet; camera preview and saved media still need that guest-side work.
    An isolated importer supplies images, but broader photo workflows still fail or lack tests.
 5. **Phone and Text:** complete simulated call and message workflows through the original apps.
    The baseband device is not ready.
