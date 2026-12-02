@@ -113,7 +113,7 @@
           <button id="camera-connect" class="text-button" type="button" disabled>Connect webcam</button>
           <button id="camera-disconnect" class="text-button" type="button" disabled>Disconnect</button>
         </div>
-        <p class="camera-note">The browser sends 320 × 240 camera frames into the emulator's virtual camera source. The original guest's camera sensor driver and Camera Roll capture path still need to be connected before the iPhone Camera app can use this feed.</p>
+        <p class="camera-note">The browser sends 320 × 240 camera frames into a host-side virtual camera buffer. The original guest's camera sensor driver and Camera Roll capture path still need to be connected before the iPhone Camera app can use this feed.</p>
       </section>
       <section id="storage-panel" class="storage-panel" aria-labelledby="storage-title" hidden>
         <header class="storage-header">
