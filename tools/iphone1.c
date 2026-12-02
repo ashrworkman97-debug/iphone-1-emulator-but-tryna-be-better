@@ -203,16 +203,16 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
     if (nand_path) {
         storage_status_t ns = storage_save_sparse_nand(m->nand, nand_path);
         if (ns != STORAGE_OK) {
-            fprintf(stderr, "NAND save failed: %s\\n", storage_strerror(ns));
+            fprintf(stderr, "NAND save failed: %s\n", storage_strerror(ns));
             return false;
         }
     }
     snapshot_status_t ss = snapshot_save(m, snapshot_path);
     if (ss != SNAP_OK) {
-        fprintf(stderr, "snapshot save failed: %s\\n", snapshot_strerror(ss));
+        fprintf(stderr, "snapshot save failed: %s\n", snapshot_strerror(ss));
         return false;
     }
-    fprintf(stderr, "saved %s checkpoint%s at step %llu\\n",
+    fprintf(stderr, "saved %s checkpoint%s at step %llu\n",
             snapshot_path, nand_path ? " + matching NAND" : "",
             (unsigned long long)step);
     return true;
@@ -221,6 +221,7 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
+         "  --nand FILE       load/save sparse physical NAND media\\n"
          "  --dump-ram FILE  write the guest RAM image when the run ends");
 }
 
@@ -402,18 +403,18 @@ int main(int argc,char **argv) {
             fclose(nf);
             storage_status_t ns = storage_load_sparse_nand(m.nand, nand_path);
             if (ns != STORAGE_OK) {
-                fprintf(stderr, "NAND load failed (%s): %s\\n",
+                fprintf(stderr, "NAND load failed (%s): %s\n",
                         nand_path, storage_strerror(ns));
                 s5l8900_free(&m); free(k.p); free(d.p); free(rd.p);
                 return 1;
             }
-            fprintf(stderr, "loaded sparse NAND %s: %zu materialized pages\\n",
+            fprintf(stderr, "loaded sparse NAND %s: %zu materialized pages\n",
                     nand_path, nand_sparse_allocated_pages(m.nand));
         } else if (errno == ENOENT) {
-            fprintf(stderr, "starting with erased NAND; first save will create %s\\n",
+            fprintf(stderr, "starting with erased NAND; first save will create %s\n",
                     nand_path);
         } else {
-            fprintf(stderr, "cannot read NAND image %s: %s\\n",
+            fprintf(stderr, "cannot read NAND image %s: %s\n",
                     nand_path, strerror(errno));
             s5l8900_free(&m); free(k.p); free(d.p); free(rd.p);
             return 1;
@@ -453,7 +454,7 @@ int main(int argc,char **argv) {
     qsort(events, event_n, sizeof events[0], input_compare);
     tap_t t={serial?fopen(serial,"wb"):NULL,&m,true}; s5l8900_set_uart0_host(&m,tap,&t);
     arm_status_t st=ARM_OK; uint64_t total=m.cpu.cycles; uint32_t ring[32]={0}; unsigned ri=0, same=0;
-    unsigned next_event = 0; bool saved = false;
+    unsigned next_event = 0; bool saved = false, save_ok = true;
     bool tap_pending = false, press_pending = false;
     uint64_t tap_down_ticks = 0, press_down_ticks = 0;
     unsigned press_button = 0;
@@ -466,12 +467,9 @@ int main(int argc,char **argv) {
         if (!s5l8900_set_pre_step_hook(&m,break_hook,NULL,&tgt,1)) fprintf(stderr,"break hook refused\n"); }
     while (total<steps) {
         if (!saved && save_path && total >= save_step) {
-            snapshot_status_t ss = snapshot_save(&m, save_path);
-            if (ss != SNAP_OK) fprintf(stderr, "snapshot save failed: %s\n",
-                                       snapshot_strerror(ss));
-            else fprintf(stderr, "saved snapshot %s at step %llu\n", save_path,
-                         (unsigned long long)total);
-            saved = true;
+            saved = true; /* this save-at point is one-shot, even on I/O failure */
+            if (!save_checkpoint_pair(&m, save_path, nand_path, total))
+                save_ok = false;
         }
         if (tap_pending &&
             m.timer.ticks - tap_down_ticks >= tap_duration_ticks) {
@@ -540,12 +538,9 @@ int main(int argc,char **argv) {
             }
         }
         if (!saved && save_path && total >= save_step) {
-            snapshot_status_t ss = snapshot_save(&m, save_path);
-            if (ss != SNAP_OK) fprintf(stderr, "snapshot save failed: %s\n",
-                                       snapshot_strerror(ss));
-            else fprintf(stderr, "saved snapshot %s at step %llu\n", save_path,
-                         (unsigned long long)total);
-            saved = true;
+            saved = true; /* this save-at point is one-shot, even on I/O failure */
+            if (!save_checkpoint_pair(&m, save_path, nand_path, total))
+                save_ok = false;
         }
         if (shot&&shot_every&&total/shot_every!=(total-n)/shot_every) {
             char p[512]; snprintf(p,sizeof p,"%s.%llu.ppm",shot,(unsigned long long)(total/shot_every));
@@ -614,5 +609,18 @@ int main(int argc,char **argv) {
         if (!rf||fwrite(m.ram,1,m.ram_size,rf)!=m.ram_size) fprintf(stderr,"ram dump failed: %s\n",dump_ram);
         if (rf) fclose(rf);
     }
-    if (t.serial) fclose(t.serial); s5l8900_free(&m); free(k.p);free(d.p);free(rd.p); return 0;
+    int exit_code = save_ok ? 0 : 1;
+    if (nand_path && !saved) {
+        storage_status_t ns = storage_save_sparse_nand(m.nand, nand_path);
+        if (ns != STORAGE_OK) {
+            fprintf(stderr, "NAND save failed: %s\\n", storage_strerror(ns));
+            exit_code = 1;
+        } else {
+            fprintf(stderr, "saved sparse NAND %s: %zu materialized pages\\n",
+                    nand_path, nand_sparse_allocated_pages(m.nand));
+        }
+    }
+    if (t.serial) fclose(t.serial);
+    s5l8900_free(&m); free(k.p); free(d.p); free(rd.p);
+    return exit_code;
 }
