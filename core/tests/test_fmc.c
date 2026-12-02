@@ -564,6 +564,38 @@ static void test_program_and_erase_through_dma(void) {
     s5l8900_free(&m);
 }
 
+static void test_snapshot_rejects_different_nand_media(void) {
+    s5l8900_t m;
+    if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
+        CHECK(false, "could not initialize NAND snapshot identity machine");
+        return;
+    }
+
+    uint8_t *saved = NULL;
+    size_t saved_len = 0u;
+    m.cpu.r[0] = 0x11223344u;
+    CHECK(snapshot_save_mem(&m, &saved, &saved_len) == SNAP_OK &&
+          saved != NULL, "could not save erased-media checkpoint");
+    if (!saved) {
+        s5l8900_free(&m);
+        return;
+    }
+
+    uint8_t changed[NAND_DEFAULT_PAGE_SIZE];
+    memset(changed, 0x7e, sizeof changed);
+    CHECK(nand_sparse_program_page(m.nand, 19u, changed, NULL) == NAND_OK,
+          "could not mutate NAND after checkpoint");
+    m.cpu.r[0] = 0xaabbccddu;
+
+    CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_ERR_GEOMETRY,
+          "checkpoint with a different NAND image must be refused");
+    CHECK(m.cpu.r[0] == 0xaabbccddu,
+          "NAND identity rejection must happen before CPU state is modified");
+
+    free(saved);
+    s5l8900_free(&m);
+}
+
 static void test_machine_mmio_and_snapshot(void) {
     s5l8900_t m;
     if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
@@ -637,6 +669,7 @@ int main(void) {
     test_bank_one_maps_to_second_half();
     test_page_read_uses_machine_dma_fifo();
     test_program_and_erase_through_dma();
+    test_snapshot_rejects_different_nand_media();
     test_machine_mmio_and_snapshot();
     printf("FMC + NAND: %u passed, %u failed\n", passed, failed);
     return failed ? 1 : 0;
