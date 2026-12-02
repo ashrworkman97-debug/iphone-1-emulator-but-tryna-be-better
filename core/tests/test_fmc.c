@@ -571,17 +571,16 @@ static void test_machine_mmio_and_snapshot(void) {
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 3u);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_READ_DATA);
-    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) == 0x3c3c3c3cu,
-          "machine MMIO FIFO did not read actual NAND page data");
-
     uint8_t *saved = NULL;
     size_t saved_len = 0;
     snapshot_status_t st = snapshot_save_mem(&m, &saved, &saved_len);
     CHECK(st == SNAP_OK && saved && saved_len != 0u,
           "FMC machine state did not save to a checkpoint");
     if (st == SNAP_OK && saved) {
-        m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
-                      S5L_FMC_STATUS_DATA_READY);
+        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) == 0x3c3c3c3cu,
+              "pre-restore machine FMC FIFO returned wrong page bytes");
+        m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                      S5L_FMC_CONTROL_CLEAR_READ_FIFO);
         CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
               "FMC machine state did not restore from a checkpoint");
         CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
@@ -589,7 +588,7 @@ static void test_machine_mmio_and_snapshot(void) {
               "checkpoint did not preserve in-flight NAND FIFO status");
         CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) ==
               0x3c3c3c3cu,
-              "checkpoint did not preserve pending NAND FIFO position");
+              "checkpoint did not preserve the unread NAND FIFO word");
     }
     free(saved);
     s5l8900_free(&m);
