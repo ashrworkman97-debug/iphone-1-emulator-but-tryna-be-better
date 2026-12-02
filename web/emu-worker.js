@@ -4,6 +4,9 @@ let jit;
 let module, api, paused = true, started = false, scheduled = false;
 let framePointer, widthPointer, heightPointer, serialPointer, contactsPointer, audioPointer;
 const AUDIO_FRAMES = 4096;
+const CAMERA_WIDTH = 320, CAMERA_HEIGHT = 240;
+const CAMERA_FRAME_BYTES = CAMERA_WIDTH * CAMERA_HEIGHT * 4;
+let cameraPointer;
 let frameBuffer = new ArrayBuffer(320 * 480 * 4);
 let lastPixels = new Uint32Array(320 * 480);
 const darkPixels = new Uint32Array(320 * 480).fill(0xff000000);
@@ -216,13 +219,15 @@ async function start(message) {
     ['resetNand','emu_reset_nand_image',[]],
     ['beginCapture','emu_snapshot_begin',[]], ['advanceCapture','emu_snapshot_advance',['number']],
     ['captureData','emu_snapshot_data',[]],
-    ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]]
+    ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]],
+    ['cameraFrame','emu_camera_set_frame',['number','number','number']], ['cameraClear','emu_camera_clear',[]]
   ].map(([key,name,args]) => [key, module.cwrap(name, 'number', args)]));
   framePointer = module._malloc(320 * 480 * 4);
   widthPointer = module._malloc(4); heightPointer = module._malloc(4);
   serialPointer = module._malloc(8192); contactsPointer = module._malloc(5 * 6 * 4);
   audioPointer = module._malloc(AUDIO_FRAMES * 4);
-  if (![framePointer,widthPointer,heightPointer,serialPointer,contactsPointer,audioPointer].every(Boolean))
+  cameraPointer = module._malloc(CAMERA_FRAME_BYTES);
+  if (![framePointer,widthPointer,heightPointer,serialPointer,contactsPointer,audioPointer,cameraPointer].every(Boolean))
     throw new Error('Not enough memory for display buffers');
   check(api.release());
   if (snapshot) await openLocked();
@@ -246,6 +251,14 @@ onmessage = async ({data:message}) => {
         check(api.contacts(contactsPointer, records.length));
         break;
       }
+      case 'camera-frame': {
+        if (!(message.buffer instanceof ArrayBuffer) || message.buffer.byteLength !== CAMERA_FRAME_BYTES)
+          throw new Error('Camera frame must contain 320 by 240 RGBA pixels');
+        module.HEAPU8.set(new Uint8Array(message.buffer), cameraPointer);
+        check(api.cameraFrame(cameraPointer, CAMERA_WIDTH, CAMERA_HEIGHT));
+        return;
+      }
+      case 'camera-clear': check(api.cameraClear()); return;
       case 'button': check(api.button(message.which, Number(message.pressed))); break;
       case 'release': check(api.release()); break;
       case 'pause': check(api.release()); setPaused(Boolean(message.value)); present(true); break;
