@@ -14,11 +14,13 @@
  * state survives. Apple's real VFL/FTL remains future work for authentic
  * jailbreak-tool research (see nand.h).
  *
- * The container carries the geometry it was written with and new saves append
- * an integrity checksum. Loads are transactional: geometry, exact file length,
- * payload checksum, and all bytes are validated in scratch storage before the
- * live device is changed. Saves replace a completed same-directory temporary
- * file so a failed write cannot destroy the previous good image.
+ * Dense NAND keeps its original full-image container for small test devices.
+ * Large physical NAND uses a sparse page container: only programmed data/OOB
+ * pages and bad-block records are written, with geometry, media fingerprint,
+ * payload checksum and exact-length validation. Sparse loads build a separate
+ * device and swap it in only after every record validates; saves replace a
+ * completed same-directory temporary file so a failed write cannot destroy
+ * the previous good image.
  *
  * Only stdio is used, so the core stays portable; the caller supplies the path
  * and therefore owns all platform policy (on iOS, the app's Documents dir).
@@ -31,6 +33,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "nand.h"
+#include "nand_sparse.h"
 #include "soc.h"
 
 typedef enum {
