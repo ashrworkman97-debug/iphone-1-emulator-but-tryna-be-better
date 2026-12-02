@@ -40,8 +40,9 @@ static bool fmc_state_has_id_source(const s5l_fmc_t *f,
                                     const nand_sparse_t *n) {
     return f && nand_geometry_valid(n) &&
            f->selected_bank < FMC_BANK_COUNT &&
-           f->config == (f->selected_bank == 0u
-                         ? S5L_FMC_CONFIG_BANK0 : S5L_FMC_CONFIG_BANK1);
+           (f->config & ~S5L_FMC_CONFIG_DMA_ENABLE) ==
+               (f->selected_bank == 0u
+                ? S5L_FMC_CONFIG_BANK0 : S5L_FMC_CONFIG_BANK1);
 }
 
 static bool fmc_start_fifo(s5l_fmc_t *f, s5l_fmc_fifo_kind_t kind,
@@ -185,9 +186,7 @@ static void fmc_start_page_address(s5l_fmc_t *f,
     }
     f->page_first_transfer = f->page_operation == S5L_FMC_OP_READ ? 1u : 0u;
     f->status |= S5L_FMC_STATUS_ADDR_DONE;
-    f->phase = f->page_operation == S5L_FMC_OP_PROGRAM
-             ? S5L_FMC_PHASE_PAGE_ADDRESS_DONE
-             : S5L_FMC_PHASE_PAGE_ADDRESS_DONE;
+    f->phase = S5L_FMC_PHASE_PAGE_ADDRESS_DONE;
     f->control = 0u;
 }
 
@@ -227,6 +226,11 @@ static void fmc_start_erase_address(s5l_fmc_t *f,
 
 static void fmc_begin_write_fifo(s5l_fmc_t *f,
                                  const nand_sparse_t *nand) {
+    if (!nand_geometry_valid(nand)) {
+        f->rejected++;
+        f->control = 0u;
+        return;
+    }
     uint32_t total = nand->page_size + nand->spare_size;
     uint64_t requested = (uint64_t)f->data_count + 1u;
     if (!fmc_state_has_id_source(f, nand) || !f->page_valid ||
@@ -306,9 +310,14 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
     switch (offset) {
         case S5L_FMC_REG_CONFIG:
             f->config = value;
-            if (value == S5L_FMC_CONFIG_BANK0) f->selected_bank = 0u;
-            else if (value == S5L_FMC_CONFIG_BANK1) f->selected_bank = 1u;
-            else f->selected_bank = 0xffu;
+            if ((value & ~S5L_FMC_CONFIG_DMA_ENABLE) ==
+                S5L_FMC_CONFIG_BANK0)
+                f->selected_bank = 0u;
+            else if ((value & ~S5L_FMC_CONFIG_DMA_ENABLE) ==
+                     S5L_FMC_CONFIG_BANK1)
+                f->selected_bank = 1u;
+            else
+                f->selected_bank = 0xffu;
             return;
 
         case S5L_FMC_REG_CONTROL:
