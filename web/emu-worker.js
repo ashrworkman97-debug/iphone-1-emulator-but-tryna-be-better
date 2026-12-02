@@ -213,6 +213,7 @@ async function start(message) {
     ['buttonState','emu_button_state',['number']], ['save','emu_save_snapshot',[]],
     ['saveNand','emu_save_nand_image',[]], ['nandSize','emu_nand_image_size',[]],
     ['loadNand','emu_load_nand_image',['number','number']],
+    ['resetNand','emu_reset_nand_image',[]],
     ['beginCapture','emu_snapshot_begin',[]], ['advanceCapture','emu_snapshot_advance',['number']],
     ['captureData','emu_snapshot_data',[]],
     ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]]
@@ -255,6 +256,9 @@ onmessage = async ({data:message}) => {
           const nandData = new Uint8Array(message.nandBuffer), nandPtr = alloc(nandData);
           try { check(api.loadNand(nandPtr, nandData.length)); }
           finally { module._free(nandPtr); }
+        } else {
+          /* Raw v39 snapshots predate NAND and therefore represent erased media. */
+          check(api.resetNand());
         }
         const data = new Uint8Array(message.buffer), ptr = alloc(data);
         try { check(module.ccall('emu_load_snapshot','number',['number','number'],[ptr,data.length])); }
