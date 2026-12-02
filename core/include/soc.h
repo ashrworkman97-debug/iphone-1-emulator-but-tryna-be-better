@@ -2121,6 +2121,8 @@ bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 #define MT9D112_GPIO_STANDBY   0x0a01u
 #define MT9D112_GPIO_RESET     0x0a02u
 #define MT9D112_GPIO_POWER_ON  0x0605u
+#define MT9D112_POWER_GATE     3u
+#define MT9D112_POWER_MASK     (1u << MT9D112_POWER_GATE)
 #define MT9D112_MCLK_FUNCTION  1u
 
 typedef struct {
@@ -2136,6 +2138,8 @@ typedef struct {
     bool standby;
     bool reset_released;
     bool clock_enabled;
+    bool domain_on;
+    uint64_t domain_changes;
     uint64_t power_edges;
     uint64_t standby_edges;
     uint64_t reset_edges;
@@ -2154,6 +2158,7 @@ uint16_t s5l_mt9d112_peek(const s5l_mt9d112_t *sensor, uint16_t reg);
 bool     s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_ready(const s5l_mt9d112_t *sensor);
+void     s5l_mt9d112_power_domain(s5l_mt9d112_t *sensor, bool enabled);
 void     s5l_mt9d112_power_pin(void *ctx, bool level);
 void     s5l_mt9d112_standby_pin(void *ctx, bool level);
 void     s5l_mt9d112_reset_pin(void *ctx, bool level);
