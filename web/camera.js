@@ -39,7 +39,6 @@ export class WebcamCamera {
       throw new Error('This browser does not provide webcam access.');
     }
 
-    this.onState(false, 'Waiting for browser camera permission…');
     const stream = await media.getUserMedia({
       audio:false,
       video:{
@@ -55,7 +54,6 @@ export class WebcamCamera {
       this.video.autoplay = true;
       this.video.playsInline = true;
       this.video.srcObject = stream;
-      await this.video.play();
       if (!this.video.videoWidth || !this.video.videoHeight) {
         await new Promise((resolve, reject) => {
           const timeout = setTimeout(() => reject(
@@ -69,6 +67,8 @@ export class WebcamCamera {
       }
       if (!this.video.videoWidth || !this.video.videoHeight)
         throw new Error('The webcam returned an empty video stream.');
+      await this.video.play();
+      this.video.dataset.connected = 'true';
 
       this.running = true;
       this.lastFrameAt = -Infinity;
@@ -82,6 +82,7 @@ export class WebcamCamera {
     } catch (error) {
       for (const track of stream.getTracks()) track.stop();
       this.stream = null;
+      this.video.dataset.connected = 'false';
       this.video.pause();
       this.video.srcObject = null;
       throw error;
@@ -123,6 +124,7 @@ export class WebcamCamera {
     for (const track of stream?.getTracks() || []) track.stop();
     this.video.pause();
     this.video.srcObject = null;
+    this.video.dataset.connected = 'false';
     this.onFrame(null);
     this.onState(false, message);
   }
