@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "arm.h"
 #include "fmc.h"
+#include "nand_sparse.h"
 
 /* ------------------------------------------------------------ memory map
  *
@@ -132,6 +133,8 @@
 /* M68 NAND Flash Memory Controller, from the shipped 1A543a device tree. */
 #define S5L8900_FMC_BASE     0x38a00000u
 #define S5L8900_IRQ_FMC      20u
+#define S5L8900_NAND_BANKS   2u
+#define S5L8900_NAND_BLOCKS_PER_BANK 8192u
 
 /*
  * The three SPI controllers, confirmed the same two ways GPIO was.
@@ -4076,6 +4079,9 @@ typedef struct {
     /* The M68 flash controller. Its first measured production path is reset
      * and bank-0 READ ID; page I/O is intentionally not fabricated yet. */
     s5l_fmc_t   fmc;
+    /* Host-owned sparse raw NAND. The snapshot stores FMC transaction state,
+     * never this pointer or the flash pages themselves. */
+    nand_sparse_t *nand;
     s5l_nor_t   nor;
     /* Physical base of the NOR window. Defaults to S5L8900_NOR_BASE (the
      * synthetic aperture N82 needs); M68 overrides it with the genuine
