@@ -4076,8 +4076,9 @@ typedef struct {
     s5l_usbotg_t usbotg;
     /* The two PL080 DMA controllers, /arm-io/dmac0 and /arm-io/dmac1. */
     s5l_pl080_t dmac[S5L8900_DMAC_COUNT];
-    /* The M68 flash controller. Its first measured production path is reset
-     * and bank-0 READ ID; page I/O is intentionally not fabricated yet. */
+    /* The M68 flash controller. Reset/READ ID is measured from 1A543a;
+     * page read/program/erase is connected through the S5L-family FIFO path
+     * and still needs validation against the unchanged 1A543a driver. */
     s5l_fmc_t   fmc;
     /* Host-owned sparse raw NAND. The snapshot stores FMC transaction state,
      * never this pointer or the flash pages themselves. */
