@@ -155,6 +155,45 @@ static void test_page_and_oob_fifo_reads(void) {
     CHECK(memcmp(back, data, sizeof data) == 0 &&
           memcmp(spare_back, spare, sizeof spare) == 0,
           "FMC reads mutated the raw NAND page");
+
+    /* Start a second NAND page read immediately after the first main+OOB
+     * ranges are consumed. This catches confusing the status-exit READ command
+     * with a new page's READ/address/READSTART sequence. */
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS, (page + 1u) << 16);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK((s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) &
+           S5L_FMC_STATUS_ADDR_DONE) != 0u,
+          "second page address cycle did not start after the first page");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    CHECK((s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) & 0xffu) ==
+          S5L_FMC_READY_STATUS, "second page ready status did not read");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_PAGE_SIZE - 1u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    bool all_ones = true;
+    for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++)
+        if (s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) != 0xffffffffu)
+            all_ones = false;
+    CHECK(all_ones, "erased next page must arrive through the FIFO as 0xff");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+    CHECK(nand_sparse_allocated_pages(&nand) == 1u,
+          "reading an erased next page must not allocate sparse NAND memory");
+    CHECK(f.rejected == 0u, "sequential page read was rejected");
     nand_sparse_free(&nand);
 }
 
