@@ -152,8 +152,9 @@ not yet verified.
    genuine formatting path can construct VFL/FTL metadata and publish block
    media. Presence of these strings does not prove automatic formatting works.
    If it requires restore software, that becomes an explicit dependency instead
-   of guessing on-flash metadata. Implement erase/program only as this gate
-   exercises them, retaining NAND bit-clearing rules and failure semantics.
+   of guessing on-flash metadata. The raw erase/program commands now exist in
+   the FMC model; they must be validated against the actual guest's command and
+   status sequence before any filesystem-formatting claim.
 4. **Filesystem on disk.** After real block I/O and formatting work, create the
    partition/filesystem layout expected by the actual driver and stock fstab.
    First mount a secondary filesystem while booting the known RAM disk; write,
@@ -174,7 +175,7 @@ Page reads feed real data and OOB bytes through the FMC FIFO, and PL080 DMA
 moves them into guest DRAM. Page program accepts guest DMA data into a staged
 2,112-byte page buffer and commits only on program-confirm. Block erase changes
 raw NAND only on erase-confirm. The FMC's in-flight read/write state is included
-in snapshot version 44.
+in snapshot version 45.
 
 The snapshot GEOM section now records NAND geometry and a deterministic media
 fingerprint covering programmed data, OOB, and bad-block marks. A machine
