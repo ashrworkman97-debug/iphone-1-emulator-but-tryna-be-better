@@ -16,9 +16,9 @@ support or change the default starting phone yet.
 
 | Component | Evidence and current limitation |
 | --- | --- |
-| Raw NAND | `core/src/soc/nand.c` supports geometry, page/OOB reads, program-only bit clearing, erase and bad blocks. It allocates the entire device in host memory. |
-| NAND persistence | `storage.c` saves data, spare bytes and the bad-block map with transactional validation. Its full-image container is unsuitable for sparse multi-gigabyte browser devices. |
-| Guest controller | No FMC entry in `machine.c`'s device windows, no NAND member in `s5l8900_t`, no FMC IRQ or snapshot state. |
+| Raw NAND | `nand_sparse_t` now represents the full two-bank, 4 GiB-class geometry with implicit erased pages, lazy data/OOB pages, 1-to-0 programming, erase and bad-block state. The older dense `nand_t` remains for small tests. |
+| NAND persistence | The existing `storage.c` dense-image container is unchanged and cannot persist the sparse multi-gigabyte device. Browser/native sparse-page persistence is still missing. |
+| Guest controller | The M68 machine owns a sparse NAND store, routes FMC FIFO reads to it, and includes FMC page-read/FIFO progress in snapshot v41. The page-read sequence is currently protocol-modelled, not yet validated by an unchanged iPhone OS boot. |
 | Host VFL/FTL | Absent, explicitly deferred by `nand.h`. Raw page tests are not guest storage integration tests. |
 | Guest stack | Kernel prelink personalities include `AppleS5L8900XFMC`, `IOFlashStorage`, `AppleNANDFTL`, `IOBlockStorageDriver`, partition schemes and `IOMediaBSDClient`. |
 | Boot path | `bringup_os1.c` copies the entire RAM disk into DRAM and places subsequent boot reservations above it. The workaround consumes wired guest memory. |
@@ -83,42 +83,51 @@ driver reads the word from `+0x80` and acknowledges completion. Its bundled
 must be confirmed from the selected entry and the driver's published properties;
 the raw helper's default page/block constants are not sufficient evidence.
 
-## First controller slice landed
+## FMC and sparse NAND connection landed
 
-The core now decodes the M68 FMC at `0x38a00000` and models the observed
-single-bank bring-up path: controller reset, NAND reset/bank-ready status,
-READ ID address completion, W1C acknowledgements, and the four-byte ID FIFO.
-The selected ID is `0x2555d5ec`, the value reported for an original
-`iPhone1,1` NAND in the October 1, 2007 IORegistry capture
-([source](https://pastebin.ca/722364)). For this first gate, READ ID returns that
-profile's ID from the FMC model; it is not yet reading page data from the raw
-`nand_t` backing. The guest-visible controller phase, FIFO position, and
-diagnostic counters are included in snapshot version 40.
+The M68 machine now owns a two-bank sparse NAND device with 2,048-byte data
+pages, 64-byte spare/OOB areas, 128 pages per block, and 8,192 blocks per bank.
+Erased pages consume no per-page allocation. FMC reads at `0x38a00080` now
+pull actual bytes from this backing instead of returning a hard-coded page
+pattern. Bank selection maps the same row into the corresponding bank's half
+of the sparse physical page space.
 
-This is intentionally a **one-bank READ ID prototype**, matching the first
-implementation gate above. It does not yet model the second physical bank,
-page/OOB reads, ECC, DMA transfers, erase/program commands, persistent NAND
-backing, Apple VFL/FTL initialization, or a mounted filesystem. Unknown
-operations remain incomplete instead of returning fabricated success. The
-new `test_fmc` target covers reset, status acknowledgement, the measured
-READ ID sequence, invalid requests, reset during a transfer, machine MMIO
-routing, and checkpoint restore. A full CMake run and an unchanged-guest boot
-are still required before this milestone can be called guest-validated.
+The measured 1A543a reset and READ ID transaction remains intact. Its selected
+READ ID value is `0x2555d5ec`, recorded for original iPhone1,1 NAND in the
+October 1, 2007 IORegistry capture
+([source](https://pastebin.ca/722364)). The page-read side now supports the
+S5L-family sequence READ (0x00), five address cycles through ADDR0/ADDR1,
+READ2 (0x30), GET STATUS (0x70), then data-out through the FMC FIFO. Main data
+and spare/OOB are separate transfers (0x800 and 0x40 bytes), matching the
+transaction structure in the related S5L8700 Rockbox NAND driver
+([driver source](https://github.com/Rockbox/rockbox/blob/master/firmware/target/arm/s5l8700/ipodnano2g/nand-nano2g.c)).
+That reference confirms the address packing, command sequence, ready bit
+(0x40), DMA FIFO use, and separate main/spare transfers for the S5L family; it
+is not a substitute for validating the exact iPhone1,1 1A543a driver.
+
+The PL080 engine can now drain the FMC FIFO into guest DRAM, and the native FMC
+test exercises both separate DMA transfers end-to-end through the machine bus.
+FMC page address, bank, FIFO, and transfer progress are included in snapshot
+version 41; the sparse NAND pointer and flash contents remain host-owned and
+are not copied into CPU/device checkpoints.
+
+This is a **raw read-path connection**, not a completed disk. It does not yet
+implement the 1A543a ECC engine, NAND program/erase transactions, persistent
+sparse NAND backing, Apple VFL/FTL initialization, block-device publication, or
+a mounted filesystem. A full CMake run and an unchanged iPhone OS boot that
+reaches and completes a page read are still required before calling this path
+guest-validated.
 
 ## Implementation gates
 
-1. **Real reset → READ ID.** Add a small FMC controller with explicit command,
-   address, FIFO, status, W1C and completion state. Use one actual supported bank
-   identity. Test reset clearing, absent-bank behavior, address completion,
-   FIFO width/count, status acknowledgment and reset during a transaction.
-   Run the guest past bank discovery and record the first page-read request.
-   Coordinate `soc.h`, machine bus/IRQ integration and snapshot versioning before
-   adding controller state. No HFS image or host FTL mapping belongs in this gate.
-2. **One real page transaction.** Connect data and OOB reads to raw NAND backing,
-   including the actual DMA, ECC result and interrupt behavior exercised by the
-   selected driver. Return erased media and let the guest identify it as blank.
-   A successful blank-page read with correct buffer contents and completion is
-   the acceptance test; reporting generic success without transfers is not.
+1. **Unchanged-guest validation of FMC reads.** Run 1A543a past bank discovery,
+   compare the actual page command/address/control sequence with the model, and
+   verify its PL080 transfers land the expected main and OOB bytes in guest RAM.
+   The related S5L8700 reference is evidence for the protocol family, not proof
+   of identical 8900 timing and register semantics.
+2. **ECC plus NAND mutation.** Reproduce the exact 1A543a ECC path and results,
+   then add program and block-erase transactions with their true completion and
+   failure semantics. The raw NAND bit-clearing rule must remain enforced.
 3. **Guest creates its own metadata.** The binary contains `nand-erase` and
    `nand-enable-reformat` boot-argument paths and a warning to use PurpleRestore
    for blank NAND. On a separate disposable device, investigate whether the
