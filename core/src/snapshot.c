@@ -225,6 +225,7 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
 /* The serialized FMC controller includes its in-flight 2,112-byte page
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
 SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
+#define SNAPSHOT_LEGACY_V39 39u
 #endif
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -257,6 +258,7 @@ typedef struct {
     uint64_t  hash;         /* legacy payload hash over bytes passed through */
     bool      defer_hash;   /* capture owns a frozen copy; finish it in slices */
     snapshot_status_t err;
+    uint32_t version;       /* source/target snapshot format version */
 } sn_io_t;
 
 static bool sn_reading(const sn_io_t *io) {
@@ -1311,7 +1313,13 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
      * SNAPSHOT_VERSION's v14 note. */
     for (unsigned i = 0; i < S5L8900_DMAC_COUNT; i++)
         snap_pl080(io, &m->dmac[i]);
-    snap_fmc(io, &m->fmc);
+    if (!sn_reading(io) || io->version >= 40u) {
+        snap_fmc(io, &m->fmc);
+    } else if (io->mode == SN_LOAD) {
+        /* v39 predates the guest FMC. A legacy home snapshot therefore boots
+         * with the freshly initialized erased NAND and idle controller. */
+        s5l_fmc_reset(&m->fmc);
+    }
 
     F64(m->unmapped_reads);
     F64(m->unmapped_writes);
@@ -1357,20 +1365,23 @@ static void snap_geom(sn_io_t *io, s5l8900_t *m) {
     uint64_t nand_fingerprint = nand_sparse_fingerprint(m->nand);
     F32(ram_base); F32(ram_size); F32(nor_size); F32(stub_count); F32(page);
     F32(nor_base);
-    F32(nand_page_size); F32(nand_spare_size);
-    F32(nand_pages_per_block); F32(nand_block_count);
-    F64(nand_fingerprint);
+    if (!sn_reading(io) || io->version >= 44u) {
+        F32(nand_page_size); F32(nand_spare_size);
+        F32(nand_pages_per_block); F32(nand_block_count);
+        F64(nand_fingerprint);
+    }
 
     if (sn_reading(io)) {
         if (io->err != SNAP_OK) return;
+        bool nand_mismatch = io->version >= 44u &&
+            (nand_page_size != m->nand->page_size ||
+             nand_spare_size != m->nand->spare_size ||
+             nand_pages_per_block != m->nand->pages_per_block ||
+             nand_block_count != m->nand->block_count ||
+             nand_fingerprint != nand_sparse_fingerprint(m->nand));
         if (ram_base != m->ram_base || ram_size != m->ram_size ||
             nor_size != m->nor.size || stub_count != m->stub_count ||
-            nor_base != m->nor_base || page != SNAP_PAGE ||
-            nand_page_size != m->nand->page_size ||
-            nand_spare_size != m->nand->spare_size ||
-            nand_pages_per_block != m->nand->pages_per_block ||
-            nand_block_count != m->nand->block_count ||
-            nand_fingerprint != nand_sparse_fingerprint(m->nand)) {
+            nor_base != m->nor_base || page != SNAP_PAGE || nand_mismatch) {
             io->err = SNAP_ERR_GEOMETRY;
             return;
         }
@@ -1489,6 +1500,7 @@ typedef void (*snap_fn_t)(sn_io_t *, s5l8900_t *);
 static uint64_t snap_measure(snap_fn_t fn, s5l8900_t *m) {
     sn_io_t c = {0};
     c.mode = SN_COUNT;
+    c.version = SNAPSHOT_VERSION;
     fn(&c, m);
     return c.pos;
 }
@@ -1542,14 +1554,18 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
     io->hash = saved_hash;
 
     if (sn_reading(io) && io->err == SNAP_OK) {
+        io->version = version;
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
-        else if (version != SNAPSHOT_VERSION)
+        else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V39)
             io->err = SNAP_ERR_VERSION;
         else if (hlen != SNAP_HEADER_LEN)
             io->err = SNAP_ERR_CORRUPT;
         else if (flags != 0)
             io->err = SNAP_ERR_CORRUPT;
+    } else if (!sn_reading(io)) {
+        io->version = version;
     }
 }
 
