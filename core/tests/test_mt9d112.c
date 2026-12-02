@@ -89,7 +89,9 @@ static void gpio_fsel(s5l8900_t *machine, unsigned group, unsigned bit,
 static void camera_power_up(s5l8900_t *machine) {
     /* OpeniBoot's original S5L8900 camera_setup() sequence:
      * MCLK alternate function, power on, standby asserted, reset asserted,
-     * then release standby/reset. The two delays are each 1 ms on the device. */
+     * then release standby/reset. The original bootloader waits 1 ms at each
+     * transition; the guest owns those delays, so this register-level test
+     * exercises the same pin order without sleeping the host. */
     gpio_fsel(machine, MT9D112_GPIO_MCLK >> 8u,
               MT9D112_GPIO_MCLK & 0xffu, 0x02u);
     gpio_fsel(machine, MT9D112_GPIO_POWER_ON >> 8u,
