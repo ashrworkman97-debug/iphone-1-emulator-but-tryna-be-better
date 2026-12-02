@@ -7,9 +7,7 @@ after the user presses **Connect webcam**. The request prefers an environment-fa
 camera when the device has one, but treats that preference as optional so laptop
 webcams still work. Audio is never requested.
 
-The source crops the selected camera to 4:3, scales preview frames to 320 × 240
-RGBA, and sends them at 8 fps. This is deliberately a modest preview rate: 2007
-reviews described the original camera preview as visibly slower than modern video.
+The source requests the best available 1600 × 1200 webcam mode, crops the selected camera to 4:3, scales preview frames to 320 × 240 RGBA, and sends them at 24 fps. The Micron MT9D112 sensor identified in the original phone supports 24 fps preview mode; this small host-side preview buffer is not the sensor's 1600 × 1200 still-photo path.
 The source is stopped when the user disconnects it or the page becomes hidden.
 
 ## Emulator bridge
