@@ -739,3 +739,47 @@ int emu_button_state(unsigned which) {
     if (!machine_ready || which >= S5L_BUTTON_COUNT) return -1;
     return s5l_buttons_held(&machine.buttons, which) ? 1 : 0;
 }
+
+
+/* Host webcam input is transient peripheral data, not saved guest state.
+ * A future iPhone sensor/controller model can consume this 4:3 RGBA source. */
+#define EMU_CAMERA_INPUT_WIDTH 320u
+#define EMU_CAMERA_INPUT_HEIGHT 240u
+#define EMU_CAMERA_INPUT_BYTES (EMU_CAMERA_INPUT_WIDTH * EMU_CAMERA_INPUT_HEIGHT * 4u)
+
+static uint8_t camera_input_frame[EMU_CAMERA_INPUT_BYTES];
+static unsigned camera_input_sequence;
+static bool camera_input_ready;
+
+EMSCRIPTEN_KEEPALIVE
+int emu_camera_set_frame(const uint8_t *rgba, unsigned width, unsigned height) {
+    if (!rgba) {
+        set_error("camera frame pointer is null");
+        return -1;
+    }
+    if (width != EMU_CAMERA_INPUT_WIDTH || height != EMU_CAMERA_INPUT_HEIGHT) {
+        set_error("camera frame must be 320 by 240 RGBA");
+        return -2;
+    }
+    memcpy(camera_input_frame, rgba, sizeof camera_input_frame);
+    camera_input_ready = true;
+    camera_input_sequence++;
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int emu_camera_clear(void) {
+    memset(camera_input_frame, 0, sizeof camera_input_frame);
+    camera_input_ready = false;
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uintptr_t emu_camera_frame_data(void) {
+    return camera_input_ready ? (uintptr_t)camera_input_frame : (uintptr_t)0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+unsigned emu_camera_frame_sequence(void) {
+    return camera_input_sequence;
+}
