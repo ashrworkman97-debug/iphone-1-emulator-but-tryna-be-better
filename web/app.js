@@ -1,5 +1,5 @@
 import {track} from './analytics.js';
-import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, PROFILE_VERSION} from './storage.js';
+import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, nandImageBytes, PROFILE_VERSION, LEGACY_PROFILE_VERSION} from './storage.js';
 import {stageIpa, listStagedIpas, getStagedIpa, removeStagedIpa} from './ipa-storage.js';
 
 const $ = id => document.getElementById(id);
@@ -96,7 +96,8 @@ async function start(recovery = null) {
   setStatus('Downloading iPhone OS…');
   try {
     savedRecord = recovery || await readCheckpoint();
-    if (savedRecord && savedRecord.version !== PROFILE_VERSION)
+    if (savedRecord && savedRecord.version !== PROFILE_VERSION &&
+        savedRecord.version !== LEGACY_PROFILE_VERSION)
       throw new Error('This save needs a different emulator version. Export it before resetting.');
     lastSave = savedRecord?.savedAt || 0;
   } catch (error) {
@@ -148,7 +149,13 @@ async function start(recovery = null) {
   };
   startTime = performance.now();
   const checkpoint = savedRecord ? await checkpointBytes(savedRecord) : null;
-  worker.postMessage({type:'start', cpi, checkpoint}, checkpoint ? [checkpoint] : []);
+  const nandImage = savedRecord ? await nandImageBytes(savedRecord) : null;
+  if (savedRecord?.version === PROFILE_VERSION && !nandImage)
+    throw new Error('This phone save is missing its paired NAND image.');
+  const transfer = [];
+  if (checkpoint) transfer.push(checkpoint);
+  if (nandImage) transfer.push(nandImage);
+  worker.postMessage({type:'start', cpi, checkpoint, nandImage}, transfer);
 }
 
 // Browsers start audio only from a user gesture; the guest keeps running silently until then.
@@ -251,7 +258,10 @@ window.addEventListener('blur', () => releaseInputs().catch(() => {}));
 async function capture() {
   const result = await call('snapshot');
   captureMs = result.captureMs; captureChunkMs = result.maxChunkMs; finalizeMs = result.finalizeMs;
-  return result.buffer;
+  if (!(result.buffer instanceof ArrayBuffer) ||
+      !(result.nandBuffer instanceof ArrayBuffer))
+    throw new Error('The emulator did not return a paired NAND image with its checkpoint');
+  return {buffer:result.buffer, nandBuffer:result.nandBuffer};
 }
 async function save(manual = false) {
   if (!ready || saving || !profileOwned) return;
@@ -264,9 +274,9 @@ async function save(manual = false) {
     if (!idle) { if (manual) setStatus('Finishing your last touch. Save again in a moment.'); return; }
     if (manual) setStatus('Saving your iPhone…');
     phase = 'snapshot capture';
-    const buffer = await capture();
+    const {buffer, nandBuffer} = await capture();
     phase = 'browser storage write';
-    lastSave = await writeOwnedCheckpoint(buffer);
+    lastSave = await writeOwnedCheckpoint(buffer, nandBuffer);
     track('phone saved', {manual});
     phase = 'browser storage read';
     savedRecord = await readCheckpoint(); showRunning();
@@ -278,6 +288,50 @@ async function save(manual = false) {
   }
   finally { saving = false; liveSave = false; controls(); }
 }
+
+const BACKUP_MAGIC = [0x49,0x50,0x48,0x4f,0x4e,0x45,0x31,0x42]; // IPHONE1B
+const MAX_BACKUP_BYTES = 512 * 1048576;
+function backupHeader(snapshotSize, nandSize) {
+  const bytes = new Uint8Array(24);
+  bytes.set(BACKUP_MAGIC, 0);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 1, true);
+  view.setUint32(12, 24, true);
+  view.setUint32(16, snapshotSize, true);
+  view.setUint32(20, nandSize, true);
+  return bytes;
+}
+function parseBackup(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 8 || !BACKUP_MAGIC.every((value,i) => bytes[i] === value))
+    return {snapshot:buffer, nandImage:null};
+  if (bytes.length < 24) throw new Error('Backup header is truncated');
+  const view = new DataView(buffer);
+  const version = view.getUint32(8, true), headerSize = view.getUint32(12, true);
+  const snapshotSize = view.getUint32(16, true), nandSize = view.getUint32(20, true);
+  const total = 24 + snapshotSize + nandSize;
+  if (version !== 1 || headerSize !== 24 || !snapshotSize ||
+      total !== buffer.byteLength || total > MAX_BACKUP_BYTES)
+    throw new Error('Backup has invalid lengths or an unsupported format');
+  return {
+    snapshot:buffer.slice(24, 24 + snapshotSize),
+    nandImage:nandSize ? buffer.slice(24 + snapshotSize) : null
+  };
+}
+function makeBackup(snapshot, nandImage) {
+  if (!(snapshot instanceof ArrayBuffer) || !snapshot.byteLength ||
+      !(nandImage instanceof ArrayBuffer) && nandImage !== null)
+    throw new Error('Backup is missing its machine checkpoint');
+  const nandSize = nandImage?.byteLength || 0;
+  const total = 24 + snapshot.byteLength + nandSize;
+  if (snapshot.byteLength > 0xffffffff || nandSize > 0xffffffff ||
+      total > MAX_BACKUP_BYTES)
+    throw new Error('Backup exceeds the 512 MB export limit');
+  return new Blob([backupHeader(snapshot.byteLength, nandSize), snapshot,
+                   ...(nandImage ? [nandImage] : [])],
+                  {type:'application/octet-stream'});
+}
+
 function download(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -483,11 +537,17 @@ $('offline').addEventListener('click', async () => {
 $('export').addEventListener('click', async () => {
   saving = true; controls();
   try {
-    const blob = ready ? new Blob([await capture()]) : savedRecord.data;
-    const extension = !ready && savedRecord.encoding === 'gzip' ? '.snap.gz' : '.snap';
-    download(blob, `iphone-${new Date().toISOString().slice(0,10)}${extension}`);
+    let snapshot, nandImage;
+    if (ready) ({buffer:snapshot, nandBuffer:nandImage} = await capture());
+    else {
+      if (!savedRecord) throw new Error('There is no saved phone to export');
+      snapshot = await checkpointBytes(savedRecord);
+      nandImage = await nandImageBytes(savedRecord);
+    }
+    const blob = makeBackup(snapshot, nandImage);
+    download(blob, `iphone-${new Date().toISOString().slice(0,10)}.iphone`);
     track('backup exported');
-    setStatus('Backup downloaded. Keep it somewhere safe.');
+    setStatus('Complete phone backup downloaded, including NAND flash.');
   } catch (error) { track('backup export failed', {error_type:error?.name || 'Error'}); setStatus(`Export failed: ${error.message}`); }
   finally { saving = false; controls(); }
 });
@@ -506,24 +566,33 @@ $('import').addEventListener('change', async event => {
   saving = true; controls();
   try {
     if (file.size > 512 * 1048576) throw new Error('Backup exceeds the 512 MB import limit');
-    let buffer = await file.arrayBuffer();
-    if (new Uint8Array(buffer)[0] === 0x1f && new Uint8Array(buffer)[1] === 0x8b) {
-      const reader = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    if (file.size > MAX_BACKUP_BYTES) throw new Error('Backup exceeds the 512 MB import limit');
+    let fileBuffer = await file.arrayBuffer();
+    if (new Uint8Array(fileBuffer)[0] === 0x1f && new Uint8Array(fileBuffer)[1] === 0x8b) {
+      if (typeof DecompressionStream !== 'function')
+        throw new Error('This browser cannot open compressed legacy saves');
+      const reader = new Blob([fileBuffer]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
       const chunks = []; let length = 0;
       try { for (;;) {
         const {done,value} = await reader.read(); if (done) break;
         length += value.length;
-        if (length > 512 * 1048576) throw new Error('Expanded backup exceeds the 512 MB import limit');
+        if (length > MAX_BACKUP_BYTES) throw new Error('Expanded backup exceeds the 512 MB import limit');
         chunks.push(value);
       } } finally { await reader.cancel(); }
-      buffer = await new Blob(chunks).arrayBuffer();
+      fileBuffer = await new Blob(chunks).arrayBuffer();
     }
+    const parsed = parseBackup(fileBuffer);
+    const buffer = parsed.snapshot, nandBuffer = parsed.nandImage;
     await releaseInputs();
-    await writeOwnedCheckpoint(await capture());
-    const restored = await call('restore', {buffer}, [buffer]);
+    const current = await capture();
+    await writeOwnedCheckpoint(current.buffer, current.nandBuffer);
+    const transfer = nandBuffer ? [buffer, nandBuffer] : [buffer];
+    const restored = await call('restore', {buffer, nandBuffer}, transfer);
     silent = Boolean(restored.silent);
     document.querySelector('[data-toggle]').setAttribute('aria-pressed', String(silent));
-    lastSave = await writeOwnedCheckpoint(await capture()); savedRecord = await readCheckpoint();
+    const updated = await capture();
+    lastSave = await writeOwnedCheckpoint(updated.buffer, updated.nandBuffer);
+    savedRecord = await readCheckpoint();
     track('backup imported');
     setStatus('Your backup is restored.');
   } catch (error) { track('backup import failed', {error_type:error?.name || 'Error'}); setStatus(`Import failed: ${describeError(error)}. Your previous save is retained.`); }
