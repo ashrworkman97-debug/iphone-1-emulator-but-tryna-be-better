@@ -23,13 +23,6 @@
 #define FMC_BANK_COUNT      2u
 #define FMC_BLOCKS_PER_BANK 8192u
 
-enum {
-    FMC_PAGE_OP_NONE = 0,
-    FMC_PAGE_OP_READ = 1,
-    FMC_PAGE_OP_PROGRAM = 2,
-    FMC_PAGE_OP_ERASE = 3
-};
-
 static bool nand_geometry_valid(const nand_sparse_t *n) {
     return n && n->page_size == NAND_DEFAULT_PAGE_SIZE &&
            n->spare_size == NAND_DEFAULT_SPARE_SIZE &&
@@ -68,7 +61,7 @@ static void fmc_complete_fifo(s5l_fmc_t *f) {
         f->fifo_kind == S5L_FMC_FIFO_WRITE_PAGE)
         f->page_cursor += f->fifo_count;
 
-    bool page_read = f->page_operation == FMC_PAGE_OP_READ;
+    bool page_read = f->page_operation == S5L_FMC_OP_READ;
     f->fifo_kind = S5L_FMC_FIFO_NONE;
     f->fifo_count = 0u;
     f->fifo_pos = 0u;
@@ -76,12 +69,12 @@ static void fmc_complete_fifo(s5l_fmc_t *f) {
 
     if (page_read && f->page_valid) {
         f->phase = S5L_FMC_PHASE_PAGE_READ_ARMED;
-    } else if (f->page_operation == FMC_PAGE_OP_PROGRAM && f->page_valid) {
+    } else if (f->page_operation == S5L_FMC_OP_PROGRAM && f->page_valid) {
         f->phase = S5L_FMC_PHASE_PAGE_PROGRAM_ARMED;
     } else {
         f->phase = S5L_FMC_PHASE_BANK_RESET;
         f->page_valid = 0u;
-        f->page_operation = FMC_PAGE_OP_NONE;
+        f->page_operation = S5L_FMC_OP_NONE;
     }
 }
 
@@ -171,7 +164,7 @@ static void fmc_start_page_address(s5l_fmc_t *f,
     f->page_cursor = column;
     f->page_valid = 1u;
     f->page_status = 0u;
-    if (f->page_operation == FMC_PAGE_OP_PROGRAM) {
+    if (f->page_operation == S5L_FMC_OP_PROGRAM) {
         nand_status_t st = nand_sparse_read_page(nand, f->page_index,
                           f->write_buffer,
                           f->write_buffer + nand->page_size);
@@ -184,7 +177,7 @@ static void fmc_start_page_address(s5l_fmc_t *f,
     }
     f->page_first_transfer = 1u;
     f->status |= S5L_FMC_STATUS_ADDR_DONE;
-    f->phase = f->page_operation == FMC_PAGE_OP_PROGRAM
+    f->phase = f->page_operation == S5L_FMC_OP_PROGRAM
              ? S5L_FMC_PHASE_PAGE_ADDRESS_DONE
              : S5L_FMC_PHASE_PAGE_ADDRESS_DONE;
     f->control = 0u;
@@ -228,7 +221,7 @@ static void fmc_begin_write_fifo(s5l_fmc_t *f,
     uint32_t count = f->data_count + 1u;
     uint32_t total = nand->page_size + nand->spare_size;
     if (!fmc_state_has_id_source(f, nand) || !f->page_valid ||
-        f->page_operation != FMC_PAGE_OP_PROGRAM ||
+        f->page_operation != S5L_FMC_OP_PROGRAM ||
         f->phase != S5L_FMC_PHASE_PAGE_PROGRAM_ARMED ||
         count > total - f->page_cursor ||
         f->fifo_kind != S5L_FMC_FIFO_NONE) {
@@ -244,7 +237,7 @@ static void fmc_begin_write_fifo(s5l_fmc_t *f,
 }
 
 static void fmc_commit_program(s5l_fmc_t *f, nand_sparse_t *nand) {
-    if (!f->page_valid || f->page_operation != FMC_PAGE_OP_PROGRAM ||
+    if (!f->page_valid || f->page_operation != S5L_FMC_OP_PROGRAM ||
         f->phase != S5L_FMC_PHASE_PAGE_PROGRAM_ARMED ||
         f->page_cursor < nand->page_size ||
         f->fifo_kind != S5L_FMC_FIFO_NONE) {
@@ -389,7 +382,7 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                     return;
                 }
                 if (fmc_state_has_id_source(f, nand) && f->page_valid &&
-                    f->page_operation == FMC_PAGE_OP_READ &&
+                    f->page_operation == S5L_FMC_OP_READ &&
                     (f->phase == S5L_FMC_PHASE_PAGE_DATA_COMMAND ||
                      f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED)) {
                     uint32_t count = f->data_count + 1u;
@@ -421,11 +414,11 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                        fmc_state_has_id_source(f, nand) &&
                        f->phase == S5L_FMC_PHASE_BANK_RESET) {
                 f->page_valid = 0u;
-                f->page_operation = FMC_PAGE_OP_READ;
+                f->page_operation = S5L_FMC_OP_READ;
                 f->phase = S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND;
             } else if (value == NAND_CMD_READ_START &&
                        fmc_state_has_id_source(f, nand) &&
-                       f->page_operation == FMC_PAGE_OP_READ &&
+                       f->page_operation == S5L_FMC_OP_READ &&
                        f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_ACKED) {
                 f->phase = S5L_FMC_PHASE_PAGE_CONFIRM;
             } else if (value == NAND_CMD_STATUS &&
@@ -437,7 +430,7 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
             } else if (value == NAND_CMD_READ0 &&
                        fmc_state_has_id_source(f, nand) &&
                        f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
-                       f->page_valid && f->page_operation == FMC_PAGE_OP_READ) {
+                       f->page_valid && f->page_operation == S5L_FMC_OP_READ) {
                 if (f->page_first_transfer) {
                     f->page_first_transfer = 0u;
                     f->phase = S5L_FMC_PHASE_PAGE_DATA_COMMAND;
@@ -449,7 +442,7 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                        fmc_state_has_id_source(f, nand) &&
                        f->phase == S5L_FMC_PHASE_BANK_RESET) {
                 f->page_valid = 0u;
-                f->page_operation = FMC_PAGE_OP_PROGRAM;
+                f->page_operation = S5L_FMC_OP_PROGRAM;
                 f->page_cursor = 0u;
                 f->phase = S5L_FMC_PHASE_PAGE_PROGRAM_ADDRESS_COMMAND;
             } else if (value == NAND_CMD_PROGRAM_CONFIRM &&
@@ -459,11 +452,11 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                        fmc_state_has_id_source(f, nand) &&
                        f->phase == S5L_FMC_PHASE_BANK_RESET) {
                 f->page_valid = 0u;
-                f->page_operation = FMC_PAGE_OP_ERASE;
+                f->page_operation = S5L_FMC_OP_ERASE;
                 f->phase = S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_COMMAND;
             } else if (value == NAND_CMD_ERASE_CONFIRM &&
                        fmc_state_has_id_source(f, nand) &&
-                       f->page_operation == FMC_PAGE_OP_ERASE &&
+                       f->page_operation == S5L_FMC_OP_ERASE &&
                        f->phase == S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_ACKED &&
                        f->page_valid) {
                 uint32_t block = f->page_index / nand->pages_per_block;
@@ -495,7 +488,7 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                 f->phase = S5L_FMC_PHASE_ADDRESS_ACKED;
             if (f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_DONE &&
                 (value & S5L_FMC_STATUS_ADDR_DONE) != 0u) {
-                if (f->page_operation == FMC_PAGE_OP_PROGRAM)
+                if (f->page_operation == S5L_FMC_OP_PROGRAM)
                     f->phase = S5L_FMC_PHASE_PAGE_PROGRAM_ARMED;
                 else
                     f->phase = S5L_FMC_PHASE_PAGE_ADDRESS_ACKED;
