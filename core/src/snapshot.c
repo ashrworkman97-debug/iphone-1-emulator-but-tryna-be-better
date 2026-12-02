@@ -148,7 +148,7 @@ SNAP_SIZE_GUARD(s5l_usbotg_t,      4,     "snap_usbotg");
  * access and unknown-offset accounting, and the work/refusal counters. */
 SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
-SNAP_SIZE_GUARD(s5l_fmc_t,          72,   "snap_fmc");
+SNAP_SIZE_GUARD(s5l_fmc_t,        2184,   "snap_fmc");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -222,8 +222,9 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
 /* +232 bytes add the two host-only I2S transmit streams and the heap-owned PCM
  * ring's pointer and counters (232). Never serialised: snap_apply() resets the
  * streams, the ring belongs to the live frontend. Byte format unchanged. */
-/* The 48-byte serialized FMC state is inserted beside the DMA devices. */
-SNAP_SIZE_GUARD(s5l8900_t,         127816, "snap_mach");
+/* The serialized FMC controller includes its in-flight 2,112-byte page
+ * program buffer, because a checkpoint may occur halfway through DMA writes. */
+SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
 #endif
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1111,23 +1112,43 @@ static void snap_nor(sn_io_t *io, s5l_nor_t *n) {
  * ram_base/ram_size live in GEOM.
  */
 static bool fmc_state_valid(const s5l_fmc_t *f) {
-    if (!f || f->phase > S5L_FMC_PHASE_PAGE_READ_ARMED ||
+    const uint32_t media_bytes =
+        NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE;
+    if (!f || f->phase > S5L_FMC_PHASE_PAGE_ERASE_COMPLETE ||
         (f->selected_bank != 0u && f->selected_bank != 1u &&
          f->selected_bank != 0xffu) ||
-        f->fifo_kind > S5L_FMC_FIFO_PAGE || f->page_valid > 1u ||
-        f->page_first_transfer > 1u ||
-        f->fifo_count > NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE ||
-        f->fifo_pos > f->fifo_count)
+        f->fifo_kind > S5L_FMC_FIFO_WRITE_PAGE ||
+        f->page_valid > 1u || f->page_first_transfer > 1u ||
+        f->page_operation > S5L_FMC_OP_ERASE ||
+        f->page_status != 0u && f->page_status != S5L_FMC_READY_STATUS &&
+            f->page_status != (S5L_FMC_READY_STATUS | 1u) ||
+        f->reserved != 0u ||
+        f->fifo_count > media_bytes || f->fifo_pos > f->fifo_count ||
+        f->page_cursor > media_bytes)
         return false;
 
     if (f->phase == S5L_FMC_PHASE_DATA_READY) {
-        if (f->fifo_kind == S5L_FMC_FIFO_NONE || f->fifo_count == 0u ||
+        if (f->fifo_kind == S5L_FMC_FIFO_NONE ||
+            f->fifo_kind == S5L_FMC_FIFO_WRITE_PAGE ||
+            f->fifo_count == 0u ||
             (f->status & S5L_FMC_STATUS_DATA_READY) == 0u)
             return false;
         if (f->fifo_kind == S5L_FMC_FIFO_ID &&
-            f->fifo_count != S5L_FMC_ID_BYTES)
+            (f->fifo_count != S5L_FMC_ID_BYTES ||
+             f->page_operation != S5L_FMC_OP_NONE))
             return false;
-        if (f->fifo_kind == S5L_FMC_FIFO_STATUS && f->fifo_count != 1u)
+        if (f->fifo_kind == S5L_FMC_FIFO_STATUS &&
+            (f->fifo_count != 1u ||
+             f->page_operation == S5L_FMC_OP_NONE || !f->page_valid))
+            return false;
+        if (f->fifo_kind == S5L_FMC_FIFO_PAGE &&
+            (f->page_operation != S5L_FMC_OP_READ || !f->page_valid))
+            return false;
+    } else if (f->phase == S5L_FMC_PHASE_PAGE_WRITE_FIFO) {
+        if (f->fifo_kind != S5L_FMC_FIFO_WRITE_PAGE ||
+            f->fifo_count == 0u ||
+            f->page_operation != S5L_FMC_OP_PROGRAM || !f->page_valid ||
+            (f->status & S5L_FMC_STATUS_DATA_READY) != 0u)
             return false;
     } else if (f->fifo_kind != S5L_FMC_FIFO_NONE ||
                f->fifo_count != 0u || f->fifo_pos != 0u ||
@@ -1136,7 +1157,8 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
     }
 
     if ((f->phase == S5L_FMC_PHASE_ADDRESS_DONE ||
-         f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_DONE) &&
+         f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_DONE ||
+         f->phase == S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_DONE) &&
         (f->status & S5L_FMC_STATUS_ADDR_DONE) == 0u)
         return false;
     if ((f->phase == S5L_FMC_PHASE_ADDRESS_ACKED ||
@@ -1144,18 +1166,76 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
          f->phase == S5L_FMC_PHASE_PAGE_CONFIRM ||
          f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMMAND ||
          f->phase == S5L_FMC_PHASE_PAGE_DATA_COMMAND ||
-         f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED) &&
+         f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED ||
+         f->phase == S5L_FMC_PHASE_PAGE_PROGRAM_ARMED ||
+         f->phase == S5L_FMC_PHASE_PAGE_WRITE_FIFO ||
+         f->phase == S5L_FMC_PHASE_PAGE_PROGRAM_COMPLETE ||
+         f->phase == S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_ACKED ||
+         f->phase == S5L_FMC_PHASE_PAGE_ERASE_COMPLETE) &&
         (f->status & S5L_FMC_STATUS_ADDR_DONE) != 0u)
         return false;
 
-    if (f->phase >= S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND && !f->page_valid &&
-        f->phase != S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND)
-        return false;
-    if (f->fifo_kind == S5L_FMC_FIFO_PAGE && !f->page_valid)
-        return false;
-    if (f->page_cursor > NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE)
-        return false;
+    switch ((s5l_fmc_phase_t)f->phase) {
+        case S5L_FMC_PHASE_IDLE:
+        case S5L_FMC_PHASE_BANK_RESET:
+        case S5L_FMC_PHASE_READ_ID_COMMAND:
+            if (f->page_operation != S5L_FMC_OP_NONE || f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_ADDRESS_DONE:
+        case S5L_FMC_PHASE_ADDRESS_ACKED:
+            if (f->page_operation != S5L_FMC_OP_NONE || f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND:
+            if (f->page_operation != S5L_FMC_OP_READ || f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_ADDRESS_DONE:
+        case S5L_FMC_PHASE_PAGE_ADDRESS_ACKED:
+        case S5L_FMC_PHASE_PAGE_CONFIRM:
+        case S5L_FMC_PHASE_PAGE_DATA_COMMAND:
+        case S5L_FMC_PHASE_PAGE_READ_ARMED:
+            if (f->page_operation != S5L_FMC_OP_READ || !f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_PROGRAM_ADDRESS_COMMAND:
+            if (f->page_operation != S5L_FMC_OP_PROGRAM || f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_PROGRAM_ARMED:
+        case S5L_FMC_PHASE_PAGE_WRITE_FIFO:
+        case S5L_FMC_PHASE_PAGE_PROGRAM_COMPLETE:
+            if (f->page_operation != S5L_FMC_OP_PROGRAM || !f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_COMMAND:
+            if (f->page_operation != S5L_FMC_OP_ERASE || f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_DONE:
+        case S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_ACKED:
+        case S5L_FMC_PHASE_PAGE_ERASE_COMPLETE:
+            if (f->page_operation != S5L_FMC_OP_ERASE || !f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_STATUS_COMMAND:
+            if (f->page_operation == S5L_FMC_OP_NONE || !f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_DATA_READY:
+            if (f->fifo_kind == S5L_FMC_FIFO_ID) {
+                if (f->page_operation != S5L_FMC_OP_NONE || f->page_valid)
+                    return false;
+            } else if (!f->page_valid ||
+                       f->page_operation == S5L_FMC_OP_NONE) {
+                return false;
+            }
+            break;
+    }
 
+    if (f->page_operation != S5L_FMC_OP_READ && f->page_first_transfer)
+        return false;
     if ((f->status & ~(S5L_FMC_STATUS_BANK0_READY |
                        S5L_FMC_STATUS_BANK1_READY |
                        S5L_FMC_STATUS_ADDR_DONE |
@@ -1171,7 +1251,9 @@ static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
     F32(f->address1); F32(f->page_index); F32(f->page_cursor);
     F32(f->fifo_count); F32(f->fifo_pos);
     F8(f->phase); F8(f->selected_bank); F8(f->fifo_kind); F8(f->page_valid);
-    F8(f->page_first_transfer);
+    F8(f->page_first_transfer); F8(f->page_operation); F8(f->page_status);
+    F8(f->reserved);
+    FBYTES(f->write_buffer, sizeof f->write_buffer);
     if (sn_reading(io) && io->err == SNAP_OK && !fmc_state_valid(f))
         io->err = SNAP_ERR_CORRUPT;
 }
