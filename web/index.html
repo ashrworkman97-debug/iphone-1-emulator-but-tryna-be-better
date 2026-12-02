@@ -93,9 +93,28 @@
           <input id="import" type="file" accept=".snap,.gz,.iphone,application/octet-stream,application/gzip" aria-label="Import a saved iPhone" disabled>
         </label>
         <button id="storage" class="text-button" disabled aria-controls="storage-panel" aria-expanded="false">Storage</button>
+        <button id="camera-source" class="text-button" type="button" disabled aria-controls="camera-panel" aria-expanded="false">Camera</button>
         <button id="reset" class="text-button" disabled>Reset</button>
         <button id="offline" class="text-button" disabled>Keep offline</button>
       </div>
+      <section id="camera-panel" class="camera-panel" aria-labelledby="camera-title" hidden>
+        <header class="camera-header">
+          <div>
+            <h2 id="camera-title">Webcam input</h2>
+            <p id="camera-status" role="status" aria-live="polite">Not connected. Connect to ask your browser for camera permission.</p>
+          </div>
+          <button id="camera-close" class="text-button" type="button">Close</button>
+        </header>
+        <div class="camera-preview-wrap">
+          <video id="camera-preview" autoplay playsinline muted aria-label="Live webcam preview"></video>
+          <span class="camera-placeholder">Live preview appears after permission is granted.</span>
+        </div>
+        <div class="camera-actions">
+          <button id="camera-connect" class="text-button" type="button" disabled>Connect webcam</button>
+          <button id="camera-disconnect" class="text-button" type="button" disabled>Disconnect</button>
+        </div>
+        <p class="camera-note">The browser sends 320 × 240 camera frames into the emulator's virtual camera source. The original guest's camera sensor driver and Camera Roll capture path still need to be connected before the iPhone Camera app can use this feed.</p>
+      </section>
       <section id="storage-panel" class="storage-panel" aria-labelledby="storage-title" hidden>
         <header class="storage-header">
           <div>
@@ -144,7 +163,7 @@
           <p>Save keeps the machine checkpoint and NAND flash together in this browser. Export downloads a complete .iphone backup; Import restores both. Reset starts again from the supplied phone state.</p>
           <p>The current starting phone fixes the long pause when returning Home and has about 6 MB of free storage. Existing v39 saves remain importable with erased NAND; new saves preserve NAND contents. Export a .iphone backup before Reset to keep files stored on the phone.</p>
           <p>Keep offline downloads the phone for later visits without a connection. Browser storage can be cleared, so export a backup of anything you want to keep.</p>
-          <p class="capability-note">This is genuine iPhone OS 1.0 running in an emulator. Hardware and app support are still being developed. Internet access, cellular service, and Camera are not yet available. Sound starts after your first tap or key press.</p>
+          <p class="capability-note">This is genuine iPhone OS 1.0 running in an emulator. Hardware and app support are still being developed. Internet access and cellular service are not yet available. A browser webcam source is available in Camera controls; guest camera hardware integration is still in progress. Sound starts after your first tap or key press.</p>
           <details class="developer-panel">
             <summary>Diagnostics</summary>
             <pre id="diagnostics" tabindex="0" aria-label="Emulator diagnostics">Waiting for the emulator…</pre>
