@@ -126,7 +126,9 @@ test('a permission prompt cancelled by stop cannot activate the webcam later', a
   });
   try {
     const starting = h.camera.start();
+    assert.equal(h.camera.busy, true);
     h.camera.stop('Permission request cancelled.');
+    assert.equal(h.camera.busy, false);
     releasePermission(h.stream);
     await starting;
     assert.equal(h.track.stopped, true);
