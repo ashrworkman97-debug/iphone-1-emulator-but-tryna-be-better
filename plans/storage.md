@@ -180,16 +180,17 @@ in snapshot version 45.
 The snapshot GEOM section now records NAND geometry and a deterministic media
 fingerprint covering programmed data, OOB, and bad-block marks. A machine
 checkpoint is rejected before CPU restore if the live NAND differs from the
-media it was saved with. This is an identity/consistency guard, not durable
-storage: NAND pages are still host-owned memory and currently start erased when
-a new machine is initialized.
+media it was saved with. The core keeps media host-owned rather than embedding
+multi-gigabytes in the CPU snapshot. Without a paired disk image, a fresh machine
+starts erased; the browser now restores the paired image before loading the
+checkpoint.
 
 The reset/READ-ID sequence is measured from 1A543a. Page read, program and
 erase sequencing is derived from the related S5L controller family; it remains
-unverified against the exact 1A543a driver. ECC, durable sparse storage for
-native/browser frontends, Apple VFL/FTL initialization, block-device
-publication, and a mounted filesystem remain future work. The existing dense
-`storage.c` container is not a suitable multi-gigabyte sparse backing format.
+unverified against the exact 1A543a driver. ECC, native CLI/frontend auto-load
+and auto-save, Apple VFL/FTL initialization, block-device publication, and a
+mounted filesystem remain future work. The existing dense `storage.c` container
+is not a suitable multi-gigabyte sparse backing format.
 
 ## Backing and persistence constraints
 
@@ -214,14 +215,14 @@ at startup and shutdown. Do not use the dense whole-image container for the
 physical device or regress to eager multi-gigabyte allocation.
 
 A CPU/device checkpoint carries NAND geometry and the committed-media
-fingerprint and refuses to load against a different live medium. This prevents
-loading CPU state over different flash contents, but does not yet atomically
-bind a checkpoint to a durable NAND generation. When frontends are wired to
-sparse images, load the chosen generation before restoring the checkpoint and
-commit the checkpoint-to-generation reference atomically, retaining the
-previous valid pair. Include any in-flight controller/DMA state in checkpoints.
-Existing v39 RAM-disk profiles must remain loadable and must not silently
-acquire a different disk generation or geometry.
+fingerprint and refuses to load against a different live medium. The browser
+stores its sparse image and checkpoint together in one IndexedDB record and
+restores media before CPU state. This is an atomic paired save at the frontend
+record level; it is not a content-addressed, immutable NAND generation system.
+A native frontend must follow the same ordering and keep a previous valid
+checkpoint/media pair. Include any in-flight controller/DMA state in
+checkpoints. Existing v39 RAM-disk profiles remain loadable as erased NAND and
+must not silently acquire a different disk geometry.
 
 Compaction is the verified current mitigation. This storage work removes its
 6.125 MiB free-space constraint only after real block I/O and persistence gates
