@@ -1,0 +1,167 @@
+/*
+ * MT9D112 camera sensor: register-level I2C and snapshot tests.
+ */
+#include "board.h"
+#include "snapshot.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int passed, failed;
+#define CHECK(c, ...) do { \
+    if (c) passed++; \
+    else { failed++; printf("  FAIL %s:%d: ", __func__, __LINE__); \
+           printf(__VA_ARGS__); printf("\n"); } \
+} while (0)
+
+static void expect_event(s5l_i2c_t *bus, uint32_t event) {
+    uint32_t pending = s5l_i2c_read(bus, I2C_INT);
+    CHECK((pending & event) != 0u, "I2C pending=%08x missing=%08x", pending, event);
+    s5l_i2c_write(bus, I2C_INT, event);
+}
+
+static void begin_transaction(s5l_i2c_t *bus, uint8_t address, bool read) {
+    uint32_t mode = read ? I2C_STAT_MODE_MRX : I2C_STAT_MODE_MTX;
+    s5l_i2c_write(bus, I2C_STAT, mode | I2C_STAT_ENABLE);
+    s5l_i2c_write(bus, I2C_DS, (uint32_t)address << 1);
+    s5l_i2c_write(bus, I2C_STAT, mode | I2C_STAT_ENABLE | I2C_STAT_START);
+    expect_event(bus, I2C_INT_BYTE);
+}
+
+static void send_byte(s5l_i2c_t *bus, uint8_t byte) {
+    s5l_i2c_write(bus, I2C_DS, byte);
+    s5l_i2c_write(bus, I2C_CON, I2C_CON_ACKEN | I2C_CON_RESUME);
+    expect_event(bus, I2C_INT_BYTE);
+}
+
+static void stop_transaction(s5l_i2c_t *bus) {
+    s5l_i2c_write(bus, I2C_STAT, I2C_STAT_MODE_MRX | I2C_STAT_ENABLE);
+    expect_event(bus, I2C_INT_STOP);
+}
+
+static void set_pointer(s5l_i2c_t *bus, uint16_t reg) {
+    begin_transaction(bus, MT9D112_I2C_ADDR, false);
+    send_byte(bus, (uint8_t)(reg >> 8));
+    send_byte(bus, (uint8_t)reg);
+    stop_transaction(bus);
+}
+
+static void write_word(s5l_i2c_t *bus, uint16_t reg, uint16_t value) {
+    begin_transaction(bus, MT9D112_I2C_ADDR, false);
+    send_byte(bus, (uint8_t)(reg >> 8));
+    send_byte(bus, (uint8_t)reg);
+    send_byte(bus, (uint8_t)(value >> 8));
+    send_byte(bus, (uint8_t)value);
+    stop_transaction(bus);
+}
+
+static void read_bytes(s5l_i2c_t *bus, uint16_t reg, uint8_t *out, unsigned count) {
+    set_pointer(bus, reg);
+    begin_transaction(bus, MT9D112_I2C_ADDR, true);
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t con = I2C_CON_RESUME;
+        if (i + 1u < count) con |= I2C_CON_ACKEN;
+        s5l_i2c_write(bus, I2C_CON, con);
+        expect_event(bus, I2C_INT_BYTE);
+        out[i] = (uint8_t)s5l_i2c_read(bus, I2C_DS);
+    }
+    stop_transaction(bus);
+}
+
+static uint16_t read_word(s5l_i2c_t *bus, uint16_t reg) {
+    uint8_t out[2] = {0};
+    read_bytes(bus, reg, out, sizeof out);
+    return (uint16_t)((uint16_t)out[0] << 8) | out[1];
+}
+
+static bool setup_m68(s5l8900_t *machine) {
+    const s5l_board_t *board = s5l_board_find("m68");
+    return board && s5l_board_init(board, machine, 1u << 16);
+}
+
+static void test_real_sensor_is_attached_on_i2c1(void) {
+    s5l8900_t machine;
+    CHECK(setup_m68(&machine), "could not initialize M68 board");
+    if (!machine.camera_sensor) return;
+    CHECK(machine.i2c[1].slave_count == 1u, "I2C1 slave count=%u", machine.i2c[1].slave_count);
+    CHECK(machine.i2c[1].slaves[0].addr == MT9D112_I2C_ADDR,
+          "sensor address=%02x", machine.i2c[1].slaves[0].addr);
+    CHECK(machine.i2c[1].slaves[0].ctx == machine.camera_sensor,
+          "I2C callback does not point at this machine's sensor");
+    CHECK(read_word(&machine.i2c[1], MT9D112_REG_CHIP_VERSION) == MT9D112_CHIP_VERSION,
+          "MT9D112 model ID did not read 0x1580");
+    CHECK(read_word(&machine.i2c[1], MT9D112_REG_I2C_ID) == 0x7a78u,
+          "MT9D112 I2C identity did not read 0x7a78");
+    CHECK(!s5l_mt9d112_parallel_enabled(machine.camera_sensor),
+          "parallel port enabled at sensor reset");
+    CHECK(!s5l_mt9d112_streaming(machine.camera_sensor),
+          "sensor streaming at reset");
+
+    s5l8900_free(&machine);
+}
+
+static void test_register_words_auto_increment_and_controls(void) {
+    s5l8900_t machine;
+    CHECK(setup_m68(&machine), "could not initialize M68 board");
+    if (!machine.camera_sensor) return;
+    s5l_i2c_t *bus = &machine.i2c[1];
+
+    write_word(bus, 0x4000u, 0x1357u);
+    write_word(bus, 0x4002u, 0x2468u);
+    uint8_t sequence[4] = {0};
+    read_bytes(bus, 0x4000u, sequence, sizeof sequence);
+    CHECK(sequence[0] == 0x13u && sequence[1] == 0x57u &&
+          sequence[2] == 0x24u && sequence[3] == 0x68u,
+          "16-bit sequential register transfer was %02x %02x %02x %02x",
+          sequence[0], sequence[1], sequence[2], sequence[3]);
+
+    write_word(bus, MT9D112_REG_RESET_CONTROL,
+               MT9D112_RESET_DEFAULT | MT9D112_PARALLEL_ENABLE |
+               MT9D112_STREAM_ENABLE);
+    CHECK(s5l_mt9d112_parallel_enabled(machine.camera_sensor),
+          "parallel data output did not enable from register 0x301a");
+    CHECK(s5l_mt9d112_streaming(machine.camera_sensor),
+          "sensor streaming did not enable from register 0x301a");
+
+    write_word(bus, MT9D112_REG_CHIP_VERSION, 0x0000u);
+    CHECK(read_word(bus, MT9D112_REG_CHIP_VERSION) == MT9D112_CHIP_VERSION,
+          "read-only model ID was overwritten");
+    CHECK(machine.camera_sensor->ignored_writes == 1u,
+          "ignored write counter=%llu",
+          (unsigned long long)machine.camera_sensor->ignored_writes);
+    s5l8900_free(&machine);
+}
+
+static void test_sensor_configuration_survives_snapshot(void) {
+    s5l8900_t src, dst;
+    CHECK(setup_m68(&src), "source M68 init failed");
+    CHECK(setup_m68(&dst), "destination M68 init failed");
+    if (!src.camera_sensor || !dst.camera_sensor) {
+        s5l8900_free(&src); s5l8900_free(&dst);
+        return;
+    }
+    write_word(&src.i2c[1], 0x4000u, 0xa55au);
+    uint8_t *snapshot = NULL;
+    size_t length = 0;
+    CHECK(snapshot_save_mem(&src, &snapshot, &length) == SNAP_OK,
+          "sensor snapshot save failed");
+    CHECK(snapshot_load_mem(&dst, snapshot, length) == SNAP_OK,
+          "sensor snapshot restore failed");
+    CHECK(dst.camera_sensor->regs[0x4000u >> 1] == 0xa55au,
+          "sensor register did not restore");
+    CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
+          dst.i2c[1].slaves[0].ctx != src.camera_sensor,
+          "snapshot copied source camera callback pointer");
+    free(snapshot);
+    s5l8900_free(&src);
+    s5l8900_free(&dst);
+}
+
+int main(void) {
+    printf("MT9D112 I2C camera sensor tests\n");
+    test_real_sensor_is_attached_on_i2c1();
+    test_register_words_auto_increment_and_controls();
+    test_sensor_configuration_survives_snapshot();
+    printf("  %d passed, %d failed\n", passed, failed);
+    return failed ? 1 : 0;
+}
