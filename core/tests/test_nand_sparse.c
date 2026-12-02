@@ -1,4 +1,5 @@
 #include "nand_sparse.h"
+#include "storage.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -124,6 +125,109 @@ static void test_media_fingerprint_tracks_committed_content(void) {
     nand_sparse_free(&b);
 }
 
+static bool flip_byte(const char *path, long offset) {
+    FILE *f = fopen(path, "r+b");
+    if (!f || fseek(f, offset, SEEK_SET) != 0) {
+        if (f) fclose(f);
+        return false;
+    }
+    int byte = fgetc(f);
+    if (byte == EOF || fseek(f, offset, SEEK_SET) != 0) {
+        fclose(f);
+        return false;
+    }
+    bool ok = fputc(byte ^ 0x80, f) != EOF;
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+
+static void test_sparse_persistence_round_trip(void) {
+    const char *path = "ios1_sparse_nand_test.img";
+    nand_sparse_t source, restored;
+    CHECK(nand_sparse_init(&source, 64, 8, 4, 8));
+    CHECK(nand_sparse_init(&restored, 64, 8, 4, 8));
+
+    uint8_t data_a[64], spare_a[8], data_b[64], spare_b[8];
+    for (unsigned i = 0; i < sizeof data_a; i++) {
+        data_a[i] = (uint8_t)(0x80u + i);
+        data_b[i] = (uint8_t)(0x30u ^ i);
+    }
+    for (unsigned i = 0; i < sizeof spare_a; i++) {
+        spare_a[i] = (uint8_t)(0xe0u + i);
+        spare_b[i] = (uint8_t)(0x70u ^ i);
+    }
+    CHECK(nand_sparse_program_page(&source, 3u, data_a, spare_a) == NAND_OK);
+    CHECK(nand_sparse_program_page(&source, 25u, data_b, spare_b) == NAND_OK);
+    nand_sparse_mark_bad(&source, 6u);
+    uint64_t fingerprint = nand_sparse_fingerprint(&source);
+
+    CHECK(storage_save_sparse_nand(&source, path) == STORAGE_OK,
+          "sparse NAND save failed");
+    CHECK(storage_load_sparse_nand(&restored, path) == STORAGE_OK,
+          "sparse NAND load failed");
+    CHECK(nand_sparse_fingerprint(&restored) == fingerprint,
+          "sparse media fingerprint did not survive save/load");
+    CHECK(nand_sparse_allocated_pages(&restored) == 2u,
+          "sparse load did not restore the materialized page count");
+    CHECK(nand_sparse_is_bad(&restored, 6u),
+          "sparse load did not restore bad-block marks");
+    CHECK(nand_sparse_read_page(&restored, 3u, data_a, spare_a) == NAND_OK,
+          "restored first sparse page could not be read");
+    CHECK(nand_sparse_read_page(&restored, 25u, data_b, spare_b) == NAND_OK,
+          "restored second sparse page could not be read");
+    for (unsigned i = 0; i < sizeof data_a; i++) {
+        if (data_a[i] != (uint8_t)(0x80u + i)) {
+            CHECK(false, "first page data differs after sparse restore");
+            break;
+        }
+    }
+    for (unsigned i = 0; i < sizeof spare_a; i++) {
+        if (spare_a[i] != (uint8_t)(0xe0u + i)) {
+            CHECK(false, "first page OOB differs after sparse restore");
+            break;
+        }
+    }
+    nand_sparse_free(&source);
+    nand_sparse_free(&restored);
+    remove(path);
+}
+
+static void test_sparse_persistence_is_transactional(void) {
+    const char *path = "ios1_sparse_nand_corrupt.img";
+    nand_sparse_t source, target;
+    CHECK(nand_sparse_init(&source, 64, 8, 4, 8));
+    CHECK(nand_sparse_init(&target, 64, 8, 4, 8));
+    uint8_t data[64], spare[8], back[64], back_spare[8];
+    memset(data, 0x35, sizeof data);
+    memset(spare, 0x51, sizeof spare);
+    memset(back, 0x7a, sizeof back);
+    memset(back_spare, 0x6b, sizeof back_spare);
+    CHECK(nand_sparse_program_page(&source, 5u, data, spare) == NAND_OK);
+    CHECK(nand_sparse_program_page(&target, 8u, back, back_spare) == NAND_OK);
+    nand_sparse_mark_bad(&target, 3u);
+    uint64_t target_before = nand_sparse_fingerprint(&target);
+
+    CHECK(storage_save_sparse_nand(&source, path) == STORAGE_OK,
+          "could not save sparse corruption fixture");
+    /* 48-byte header + 8-byte media fingerprint + 4-byte page index. */
+    CHECK(flip_byte(path, 60L), "could not corrupt sparse page payload");
+    CHECK(storage_load_sparse_nand(&target, path) == STORAGE_ERR_CHECKSUM,
+          "corrupted sparse page image was accepted");
+    CHECK(nand_sparse_fingerprint(&target) == target_before,
+          "failed sparse load mutated the existing live NAND");
+
+    nand_sparse_t wrong_geometry;
+    CHECK(nand_sparse_init(&wrong_geometry, 128, 8, 4, 8));
+    CHECK(storage_load_sparse_nand(&wrong_geometry, path) == STORAGE_ERR_GEOMETRY,
+          "sparse image with mismatched geometry was accepted");
+    CHECK(nand_sparse_allocated_pages(&wrong_geometry) == 0u,
+          "geometry mismatch partially mutated the destination");
+    nand_sparse_free(&wrong_geometry);
+    nand_sparse_free(&source);
+    nand_sparse_free(&target);
+    remove(path);
+}
+
 static void test_hash_growth_and_collisions(void) {
     nand_sparse_t n;
     CHECK(nand_sparse_init(&n, 8, 0, 8, 64));
@@ -150,6 +254,8 @@ int main(void) {
     test_range_bad_and_empty_program();
     test_hash_growth_and_collisions();
     test_media_fingerprint_tracks_committed_content();
+    test_sparse_persistence_round_trip();
+    test_sparse_persistence_is_transactional();
     printf("Sparse NAND: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }
