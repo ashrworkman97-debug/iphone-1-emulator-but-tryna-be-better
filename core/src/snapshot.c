@@ -148,7 +148,7 @@ SNAP_SIZE_GUARD(s5l_usbotg_t,      4,     "snap_usbotg");
  * access and unknown-offset accounting, and the work/refusal counters. */
 SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
-SNAP_SIZE_GUARD(s5l_fmc_t,          68,   "snap_fmc");
+SNAP_SIZE_GUARD(s5l_fmc_t,          72,   "snap_fmc");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -223,7 +223,7 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * ring's pointer and counters (232). Never serialised: snap_apply() resets the
  * streams, the ring belongs to the live frontend. Byte format unchanged. */
 /* The 48-byte serialized FMC state is inserted beside the DMA devices. */
-SNAP_SIZE_GUARD(s5l8900_t,         127808, "snap_mach");
+SNAP_SIZE_GUARD(s5l8900_t,         127816, "snap_mach");
 #endif
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1115,6 +1115,7 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
         (f->selected_bank != 0u && f->selected_bank != 1u &&
          f->selected_bank != 0xffu) ||
         f->fifo_kind > S5L_FMC_FIFO_PAGE || f->page_valid > 1u ||
+        f->page_first_transfer > 1u ||
         f->fifo_count > NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE ||
         f->fifo_pos > f->fifo_count)
         return false;
@@ -1170,6 +1171,7 @@ static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
     F32(f->address1); F32(f->page_index); F32(f->page_cursor);
     F32(f->fifo_count); F32(f->fifo_pos);
     F8(f->phase); F8(f->selected_bank); F8(f->fifo_kind); F8(f->page_valid);
+    F8(f->page_first_transfer);
     if (sn_reading(io) && io->err == SNAP_OK && !fmc_state_valid(f))
         io->err = SNAP_ERR_CORRUPT;
 }
