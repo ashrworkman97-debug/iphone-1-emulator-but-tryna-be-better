@@ -198,6 +198,26 @@ static void dump_va(s5l8900_t *m, uint32_t va, unsigned words) {
     }
     puts("");
 }
+static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
+                                   const char *nand_path, uint64_t step) {
+    if (nand_path) {
+        storage_status_t ns = storage_save_sparse_nand(m->nand, nand_path);
+        if (ns != STORAGE_OK) {
+            fprintf(stderr, "NAND save failed: %s\\n", storage_strerror(ns));
+            return false;
+        }
+    }
+    snapshot_status_t ss = snapshot_save(m, snapshot_path);
+    if (ss != SNAP_OK) {
+        fprintf(stderr, "snapshot save failed: %s\\n", snapshot_strerror(ss));
+        return false;
+    }
+    fprintf(stderr, "saved %s checkpoint%s at step %llu\\n",
+            snapshot_path, nand_path ? " + matching NAND" : "",
+            (unsigned long long)step);
+    return true;
+}
+
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
