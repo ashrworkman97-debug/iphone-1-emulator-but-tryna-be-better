@@ -1114,7 +1114,7 @@ static void snap_nor(sn_io_t *io, s5l_nor_t *n) {
 static bool fmc_state_valid(const s5l_fmc_t *f) {
     const uint32_t media_bytes =
         NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE;
-    if (!f || f->phase > S5L_FMC_PHASE_PAGE_ERASE_COMPLETE ||
+    if (!f || f->phase > S5L_FMC_PHASE_PAGE_STATUS_COMPLETE ||
         (f->selected_bank != 0u && f->selected_bank != 1u &&
          f->selected_bank != 0xffu) ||
         f->fifo_kind > S5L_FMC_FIFO_WRITE_PAGE ||
@@ -1226,6 +1226,11 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
             break;
         case S5L_FMC_PHASE_PAGE_STATUS_COMMAND:
             if (f->page_operation == S5L_FMC_OP_NONE || !f->page_valid)
+                return false;
+            break;
+        case S5L_FMC_PHASE_PAGE_STATUS_COMPLETE:
+            if ((f->page_operation != S5L_FMC_OP_PROGRAM &&
+                 f->page_operation != S5L_FMC_OP_ERASE) || !f->page_valid)
                 return false;
             break;
         case S5L_FMC_PHASE_DATA_READY:
