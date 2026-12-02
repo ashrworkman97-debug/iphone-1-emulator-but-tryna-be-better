@@ -193,7 +193,8 @@
 /* v41 extends FMC snapshots with NAND page address and data/OOB FIFO progress. */
 /* v42 records whether READ exits status mode for the current page or starts
  * the next page's address cycle after the prior data/OOB ranges are consumed. */
-#define SNAPSHOT_VERSION   42u
+/* v43 adds the in-flight FMC write buffer and NAND program/erase phases. */
+#define SNAPSHOT_VERSION   43u
 
 typedef enum {
     SNAP_OK = 0,
