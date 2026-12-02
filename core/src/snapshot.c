@@ -231,6 +231,7 @@ SNAP_SIZE_GUARD(s5l8900_t,         129952, "snap_mach");
 
 #define SNAPSHOT_LEGACY_V39 39u
 #define SNAPSHOT_LEGACY_V46 46u
+#define SNAPSHOT_LEGACY_V47 47u
 #define SNAPSHOT_LEGACY_V45 45u
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -868,6 +869,15 @@ static void snap_mt9d112(sn_io_t *io, s5l_mt9d112_t *s) {
         s->power_edges = s->standby_edges = 0u;
         s->reset_edges = s->clock_changes = 0u;
     }
+    if (!sn_reading(io) || io->version >= 48u) {
+        FB(s->domain_on);
+        F64(s->domain_changes);
+    } else if (io->mode == SN_LOAD) {
+        /* Older camera snapshots predate the explicit camera power domain.
+         * snap_mach() re-derives it from the serialized global power state. */
+        s->domain_on = false;
+        s->domain_changes = 0u;
+    }
     F64(s->transactions); F64(s->bytes_written);
     F64(s->bytes_read); F64(s->ignored_writes);
     for (unsigned i = 0; i < MT9D112_REGISTER_WORDS; i++)
@@ -1367,6 +1377,11 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
     if (m->camera_sensor) {
         if (!sn_reading(io) || io->version >= 46u) {
             snap_mt9d112(io, m->camera_sensor);
+            if (io->mode == SN_LOAD && io->version < 48u) {
+                m->camera_sensor->domain_on =
+                    (m->power.state & MT9D112_POWER_MASK) == 0u;
+                m->camera_sensor->domain_changes = 0u;
+            }
         } else if (io->mode == SN_LOAD) {
             /* v39/v45 predates the sensor model; restore its hardware reset
              * state while retaining the destination machine's I2C callback. */
@@ -1611,6 +1626,7 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
         else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V47 &&
                  version != SNAPSHOT_LEGACY_V46 &&
                  version != SNAPSHOT_LEGACY_V45 &&
                  version != SNAPSHOT_LEGACY_V39)
