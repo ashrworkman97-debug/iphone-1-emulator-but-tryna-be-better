@@ -193,7 +193,7 @@ button:disabled { cursor: default; }
   text-align: center;
   pointer-events: none;
 }
-#camera-preview[srcObject] + .camera-placeholder { display: none; }
+#camera-preview[data-connected="true"] + .camera-placeholder { display: none; }
 .camera-actions { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
 .camera-note { margin: 10px 1px 0; color: #8c8274; font-size: 10px; line-height: 1.6; }
 
