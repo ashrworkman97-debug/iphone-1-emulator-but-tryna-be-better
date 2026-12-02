@@ -35,6 +35,9 @@ size_t nand_sparse_allocated_pages(const nand_sparse_t *n);
 
 nand_status_t nand_sparse_read_page(const nand_sparse_t *n, uint32_t page,
                                     uint8_t *data, uint8_t *spare);
+nand_status_t nand_sparse_read_bytes(const nand_sparse_t *n, uint32_t page,
+                                     uint32_t offset, uint8_t *out,
+                                     size_t length);
 nand_status_t nand_sparse_program_page(nand_sparse_t *n, uint32_t page,
                                        const uint8_t *data,
                                        const uint8_t *spare);
