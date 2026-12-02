@@ -2124,6 +2124,27 @@ bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 #define MT9D112_POWER_GATE     3u
 #define MT9D112_POWER_MASK     (1u << MT9D112_POWER_GATE)
 #define MT9D112_MCLK_FUNCTION  1u
+#define MT9D112_CLOCK_GATE_MASK ((1u << 0x15u) | (1u << 0x16u) | \
+                                 (1u << 0x17u) | (1u << 0x18u))
+
+/* S5L8900 clock1 gate register model. */
+#define S5L8900_CLOCK_CL2_GATES 0x48u
+#define S5L8900_CLOCK_CL3_GATES 0x4cu
+#define S5L_CLOCK_WORDS         20u
+#define S5L_CLOCK_UNKNOWN       8u
+#define S5L_CLOCK_RESET_CL2     UINT32_MAX
+#define S5L_CLOCK_RESET_CL3     UINT32_MAX
+
+typedef struct {
+    uint32_t regs[S5L_CLOCK_WORDS];
+    uint64_t reads, writes, unknown_reads, unknown_writes;
+    uint32_t unknown_off[S5L_CLOCK_UNKNOWN];
+    unsigned unknown_off_count;
+} s5l_clock_t;
+
+void     s5l_clock_reset(s5l_clock_t *clock);
+uint32_t s5l_clock_read(s5l_clock_t *clock, uint32_t off);
+void     s5l_clock_write(s5l_clock_t *clock, uint32_t off, uint32_t value);
 
 typedef struct {
     uint16_t *regs;             /* 32K 16-bit register words, host allocation */
@@ -2139,6 +2160,7 @@ typedef struct {
     bool reset_released;
     bool clock_enabled;
     bool domain_on;
+    bool clock_gates_on;
     uint64_t domain_changes;
     uint64_t power_edges;
     uint64_t standby_edges;
@@ -2159,6 +2181,7 @@ bool     s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_ready(const s5l_mt9d112_t *sensor);
 void     s5l_mt9d112_power_domain(s5l_mt9d112_t *sensor, bool enabled);
+void     s5l_mt9d112_clock_gates(s5l_mt9d112_t *sensor, uint32_t cl2_gates);
 void     s5l_mt9d112_power_pin(void *ctx, bool level);
 void     s5l_mt9d112_standby_pin(void *ctx, bool level);
 void     s5l_mt9d112_reset_pin(void *ctx, bool level);
@@ -4121,6 +4144,8 @@ typedef struct {
     s5l_clcd_t  clcd;
     s5l_tvout_t tvout;
     s5l_i2c_t   i2c[S5L8900_I2C_COUNT];
+    /* Clock1's documented gate words; camera gate enables are required by M68. */
+    s5l_clock_t clock;
     /* M68's rear camera sensor on I2C1; NULL on N82. */
     s5l_mt9d112_t *camera_sensor;
     s5l_pcf50635_t pmu;
