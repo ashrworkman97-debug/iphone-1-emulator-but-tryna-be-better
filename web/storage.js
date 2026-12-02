@@ -1,7 +1,9 @@
-export const PROFILE_VERSION = 'm68-1a543a-snapshot39';
+export const PROFILE_VERSION = 'm68-1a543a-snapshot45';
+export const LEGACY_PROFILE_VERSION = 'm68-1a543a-snapshot39';
 const DB_NAME = 'iphone-1';
 let database;
 const MAX_CHECKPOINT_BYTES = 512 * 1048576;
+const MAX_NAND_IMAGE_BYTES = 512 * 1048576;
 const COMPRESSION_CHUNK_BYTES = 1048576;
 
 function request(req) {
@@ -55,6 +57,19 @@ export async function checkpointBytes(record) {
     if (length !== output.length) throw new Error('Saved checkpoint expanded size does not match its metadata');
   } finally { await reader.cancel().catch(() => {}); }
   return output.buffer;
+}
+
+export async function nandImageBytes(record) {
+  if (!record?.nandData) {
+    if (record?.version === LEGACY_PROFILE_VERSION) return null;
+    throw new Error('This save is missing its paired NAND image. Use the original backup or restore a complete .iphone backup.');
+  }
+  if (typeof record.nandData.arrayBuffer !== 'function' ||
+      !Number.isSafeInteger(record.nandSize) || record.nandSize < 1 ||
+      record.nandSize > MAX_NAND_IMAGE_BYTES ||
+      record.nandData.size !== record.nandSize)
+    throw new Error('Saved NAND image has invalid size metadata');
+  return record.nandData.arrayBuffer();
 }
 
 export async function encodeCheckpoint(buffer) {
@@ -140,18 +155,23 @@ async function encodeOwnedCheckpoint(buffer) {
 }
 
 /** Save without consuming the caller's ArrayBuffer. */
-export async function writeCheckpoint(buffer) {
-  return commitCheckpoint(buffer, false);
+export async function writeCheckpoint(buffer, nandBuffer) {
+  return commitCheckpoint(buffer, false, nandBuffer);
 }
 /** Save a fresh, exclusively owned capture. The input may be detached, even if
  * saving fails. Retry with a new capture; prior generations remain intact. */
-export async function writeOwnedCheckpoint(buffer) {
-  return commitCheckpoint(buffer, true);
+export async function writeOwnedCheckpoint(buffer, nandBuffer) {
+  return commitCheckpoint(buffer, true, nandBuffer);
 }
-async function commitCheckpoint(buffer, owned) {
+async function commitCheckpoint(buffer, owned, nandBuffer) {
   if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength || buffer.byteLength > MAX_CHECKPOINT_BYTES)
     throw new Error('Checkpoint must contain between 1 byte and 512 MB');
+  if (!(nandBuffer instanceof ArrayBuffer) || !nandBuffer.byteLength ||
+      nandBuffer.byteLength > MAX_NAND_IMAGE_BYTES)
+    throw new Error('A matching sparse NAND image of at most 512 MB is required');
   const size = buffer.byteLength;
+  const nandSize = nandBuffer.byteLength;
+  const nandData = new Blob([nandBuffer], {type:'application/octet-stream'});
   // Complete encoding before opening the atomic two-generation transaction.
   const encoded = await (owned ? encodeOwnedCheckpoint(buffer) : encodeCheckpoint(buffer));
   const connection = await db();
@@ -165,7 +185,7 @@ async function commitCheckpoint(buffer, owned) {
     old.onsuccess = () => {
       if (old.result) store.put(old.result, 'previous');
       store.put({version:PROFILE_VERSION, savedAt, size,
-        storedSize:encoded.data.size, ...encoded}, 'current');
+        storedSize:encoded.data.size, nandSize, nandData, ...encoded}, 'current');
     };
     tx.oncomplete = () => resolve(savedAt);
     tx.onabort = () => reject(tx.error || new Error('Save was interrupted'));
