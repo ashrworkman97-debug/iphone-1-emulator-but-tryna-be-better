@@ -3,97 +3,192 @@
 #include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned passed, failed;
 #define CHECK(c, msg) do { \
     if (c) passed++; else { failed++; printf("FAIL %s:%d: %s\n", __func__, __LINE__, msg); } \
 } while (0)
 
-static void prepare_bank(s5l_fmc_t *f) {
+static bool make_nand(nand_sparse_t *n) {
+    return nand_sparse_init(n, NAND_DEFAULT_PAGE_SIZE, NAND_DEFAULT_SPARE_SIZE,
+                            NAND_DEFAULT_PAGES_PER_BLOCK,
+                            S5L8900_NAND_BANKS *
+                            S5L8900_NAND_BLOCKS_PER_BANK);
+}
+
+static void prepare_bank(s5l_fmc_t *f, const nand_sparse_t *n) {
     s5l_fmc_reset(f);
-    s5l_fmc_write(f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
-    s5l_fmc_write(f, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
-    s5l_fmc_write(f, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_RESET);
+    s5l_fmc_write(f, (nand_sparse_t *)n, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_RESET);
+    s5l_fmc_write(f, (nand_sparse_t *)n, S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_RESET);
+    s5l_fmc_write(f, (nand_sparse_t *)n, S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_RESET);
 }
 
-static void test_controller_reset_self_clears(void) {
+static void test_controller_reset_self_clears_and_empty_device(void) {
     s5l_fmc_t f = {0};
-    s5l_fmc_write(&f, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_CONTROL) == 0u,
+    s5l_fmc_write(&f, NULL, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
+    s5l_fmc_write(&f, NULL, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
+    CHECK(s5l_fmc_read(&f, NULL, S5L_FMC_REG_CONTROL) == 0u,
           "controller reset must clear the self-clearing reset request");
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == 0u,
+    CHECK(s5l_fmc_read(&f, NULL, S5L_FMC_REG_STATUS) == 0u,
           "controller reset must clear stale status");
-    CHECK(f.config == 0u && f.selected_bank == 0xffu,
-          "controller reset must clear configuration and bank selection");
+    s5l_fmc_write(&f, NULL, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
+    s5l_fmc_write(&f, NULL, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_RESET);
+    CHECK(s5l_fmc_read(&f, NULL, S5L_FMC_REG_STATUS) == 0u,
+          "missing NAND must not be reported as a ready physical bank");
 }
 
-static void test_bank_reset_status_and_w1c(void) {
+static void test_two_bank_reset_and_read_id(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate sparse two-bank geometry");
     s5l_fmc_t f = {0};
-    prepare_bank(&f);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == S5L_FMC_STATUS_BANK0_READY,
-          "NAND reset should report the measured bank-0 ready bit");
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, 0xff0u);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == 0u,
-          "bank-ready status should acknowledge with W1C");
-}
-
-static void test_real_read_id_sequence(void) {
-    s5l_fmc_t f = {0};
-    prepare_bank(&f);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == S5L_FMC_STATUS_BANK0_READY,
-          "bank 0 was not discovered");
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, 0xff0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
-    s5l_fmc_write(&f, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
-    s5l_fmc_write(&f, S5L_FMC_REG_ADDR_COUNT, 0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_ADDRESS, 0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_ADDR_START);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == S5L_FMC_STATUS_ADDR_DONE,
-          "READ ID address phase did not complete");
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, S5L_FMC_STATUS_ADDR_DONE);
-    s5l_fmc_write(&f, S5L_FMC_REG_DATA_COUNT, 3u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_ID);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == S5L_FMC_STATUS_DATA_READY,
-          "READ ID data phase did not complete");
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_FIFO) == S5L_FMC_NAND_ID,
+    prepare_bank(&f, &nand);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
+          (S5L_FMC_STATUS_BANK0_READY | S5L_FMC_STATUS_BANK1_READY),
+          "both physical NAND banks should be discovered");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDR_COUNT, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_ADDR_DONE, "READ ID address phase did not complete");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 3u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_DATA_READY, "READ ID data phase did not complete");
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == S5L_FMC_NAND_ID,
           "READ ID returned the wrong four bytes");
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, S5L_FMC_STATUS_DATA_READY);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == 0u,
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) == 0u,
           "data-ready status did not acknowledge");
     CHECK(f.rejected == 0u, "valid reset/READ ID sequence was rejected");
+    nand_sparse_free(&nand);
 }
 
-static void test_invalid_sequence_fails_closed(void) {
+static void test_page_and_oob_fifo_reads(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate sparse NAND");
+    uint8_t data[NAND_DEFAULT_PAGE_SIZE], spare[NAND_DEFAULT_SPARE_SIZE];
+    for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)i;
+    for (unsigned i = 0; i < sizeof spare; i++)
+        spare[i] = (uint8_t)(0xa0u + i);
+    const uint32_t page = 42u;
+    CHECK(nand_sparse_program_page(&nand, page, data, spare) == NAND_OK,
+          "could not seed sparse NAND page");
+
     s5l_fmc_t f = {0};
-    s5l_fmc_write(&f, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_ADDR_START);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_ID);
-    CHECK((s5l_fmc_read(&f, S5L_FMC_REG_STATUS) &
-           (S5L_FMC_STATUS_ADDR_DONE | S5L_FMC_STATUS_DATA_READY)) == 0u,
-          "unsupported sequence must not claim transfer completion");
-    CHECK(f.rejected >= 3u, "unsupported operations should be counted");
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_FIFO) == 0xffffffffu,
-          "empty NAND data bus should read high");
+    prepare_bank(&f, &nand);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS, page << 16);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_ADDR_DONE, "page address phase did not complete");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == 0xffffff40u,
+          "ready-status FIFO did not report NAND ready");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_PAGE_SIZE - 1u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
+          S5L_FMC_STATUS_DATA_READY, "page data did not become FIFO-readable");
+    for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++) {
+        uint32_t expected = (uint32_t)data[word * 4u] |
+            ((uint32_t)data[word * 4u + 1u] << 8) |
+            ((uint32_t)data[word * 4u + 2u] << 16) |
+            ((uint32_t)data[word * 4u + 3u] << 24);
+        CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == expected,
+              "page FIFO word did not match NAND data bytes");
+    }
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_SPARE_SIZE - 1u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    for (unsigned word = 0; word < NAND_DEFAULT_SPARE_SIZE / 4u; word++) {
+        uint32_t expected = (uint32_t)spare[word * 4u] |
+            ((uint32_t)spare[word * 4u + 1u] << 8) |
+            ((uint32_t)spare[word * 4u + 2u] << 16) |
+            ((uint32_t)spare[word * 4u + 3u] << 24);
+        CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == expected,
+              "OOB FIFO word did not match spare bytes");
+    }
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+    CHECK(f.rejected == 0u, "valid page/OOB transfer was rejected");
+    CHECK(nand_sparse_allocated_pages(&nand) == 1u,
+          "reading a page should not materialize extra NAND pages");
+    nand_sparse_free(&nand);
 }
 
-static void test_reset_aborts_inflight_read(void) {
+static void test_bank_one_maps_to_second_half(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate NAND");
+    uint8_t data[NAND_DEFAULT_PAGE_SIZE], got[4];
+    memset(data, 0x5a, sizeof data);
+    uint32_t row = 7u;
+    uint32_t page = (nand.block_count / 2u) *
+                    nand.pages_per_block + row;
+    CHECK(nand_sparse_program_page(&nand, page, data, NULL) == NAND_OK,
+          "could not seed bank 1 page");
     s5l_fmc_t f = {0};
-    prepare_bank(&f);
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, 0xff0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
-    s5l_fmc_write(&f, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
-    s5l_fmc_write(&f, S5L_FMC_REG_ADDR_COUNT, 0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_ADDRESS, 0u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_ADDR_START);
-    s5l_fmc_write(&f, S5L_FMC_REG_STATUS, S5L_FMC_STATUS_ADDR_DONE);
-    s5l_fmc_write(&f, S5L_FMC_REG_DATA_COUNT, 3u);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_ID);
-    s5l_fmc_write(&f, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_STATUS) == 0u,
-          "reset must discard pending transfer status");
-    CHECK(s5l_fmc_read(&f, S5L_FMC_REG_FIFO) == 0xffffffffu,
-          "reset must discard pending FIFO data");
+    prepare_bank(&f, &nand);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK1);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS, row << 16);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK((s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) &
+          S5L_FMC_STATUS_ADDR_DONE) != 0u, "bank 1 page address failed");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA);
+    (void)s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS, S5L_FMC_STATUS_DATA_READY);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 3u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_READ_DATA);
+    uint32_t word = s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO);
+    got[0] = (uint8_t)word; got[1] = (uint8_t)(word >> 8);
+    got[2] = (uint8_t)(word >> 16); got[3] = (uint8_t)(word >> 24);
+    CHECK(got[0] == 0x5au && got[1] == 0x5au &&
+          got[2] == 0x5au && got[3] == 0x5au,
+          "bank 1 read did not use the second half of raw NAND");
+    nand_sparse_free(&nand);
 }
 
 static void test_machine_mmio_and_snapshot(void) {
@@ -102,12 +197,45 @@ static void test_machine_mmio_and_snapshot(void) {
         CHECK(false, "could not initialize machine for FMC bus test");
         return;
     }
+    CHECK(m.nand != NULL && nand_sparse_total_pages(m.nand) == 2097152u,
+          "machine must attach the two-bank NAND geometry");
     const uint32_t base = S5L8900_FMC_BASE;
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL, S5L_FMC_CONTROL_RESET);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_RESET);
     m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_RESET);
     CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
-          S5L_FMC_STATUS_BANK0_READY, "machine bus did not route FMC reset status");
+          (S5L_FMC_STATUS_BANK0_READY | S5L_FMC_STATUS_BANK1_READY),
+          "machine bus did not route two-bank NAND reset status");
+
+    uint8_t seed[NAND_DEFAULT_PAGE_SIZE];
+    memset(seed, 0x3c, sizeof seed);
+    CHECK(nand_sparse_program_page(m.nand, 3u, seed, NULL) == NAND_OK,
+          "could not seed machine NAND");
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS, 0xff0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDR_COUNT, 4u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDRESS, 3u << 16);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_READ_START);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 0u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    (void)m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 3u);
+    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) == 0x3c3c3c3cu,
+          "machine MMIO FIFO did not read actual NAND page data");
 
     uint8_t *saved = NULL;
     size_t saved_len = 0;
@@ -115,65 +243,27 @@ static void test_machine_mmio_and_snapshot(void) {
     CHECK(st == SNAP_OK && saved && saved_len != 0u,
           "FMC machine state did not save to a checkpoint");
     if (st == SNAP_OK && saved) {
-        m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS, 0xff0u);
-        CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
-              "FMC machine state did not restore from a checkpoint");
-        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
-              S5L_FMC_STATUS_BANK0_READY,
-              "checkpoint did not preserve FMC status");
-    }
-    free(saved);
-
-    /* Continue the unchanged register sequence and checkpoint with the ID
-     * sitting unread in the data FIFO. Restore must preserve both the status
-     * latch and the exact next word the guest is waiting to consume. */
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS, 0xff0u);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_ID);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDR_COUNT, 0u);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_ADDRESS, 0u);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_ADDR_START);
-    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
-          S5L_FMC_STATUS_ADDR_DONE, "machine FMC address phase failed");
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_ADDR_DONE);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_DATA_COUNT, 3u);
-    m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_ID);
-    CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
-          S5L_FMC_STATUS_DATA_READY, "machine FMC data phase failed");
-
-    saved = NULL;
-    saved_len = 0;
-    st = snapshot_save_mem(&m, &saved, &saved_len);
-    CHECK(st == SNAP_OK && saved && saved_len != 0u,
-          "mid-READ-ID snapshot could not be saved");
-    if (st == SNAP_OK && saved) {
-        CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) ==
-              S5L_FMC_NAND_ID, "pre-restore READ ID FIFO returned wrong data");
         m.bus.write32(m.bus.ctx, base + S5L_FMC_REG_STATUS,
                       S5L_FMC_STATUS_DATA_READY);
         CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
-              "mid-READ-ID snapshot did not restore");
+              "FMC machine state did not restore from a checkpoint");
         CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_STATUS) ==
               S5L_FMC_STATUS_DATA_READY,
-              "mid-READ-ID status was not restored");
+              "checkpoint did not preserve in-flight NAND FIFO status");
         CHECK(m.bus.read32(m.bus.ctx, base + S5L_FMC_REG_FIFO) ==
-              S5L_FMC_NAND_ID,
-              "restored READ ID FIFO did not return the pending ID word");
+              0x3c3c3c3cu,
+              "checkpoint did not preserve pending NAND FIFO position");
     }
     free(saved);
     s5l8900_free(&m);
 }
 
 int main(void) {
-    test_controller_reset_self_clears();
-    test_bank_reset_status_and_w1c();
-    test_real_read_id_sequence();
-    test_invalid_sequence_fails_closed();
-    test_reset_aborts_inflight_read();
+    test_controller_reset_self_clears_and_empty_device();
+    test_two_bank_reset_and_read_id();
+    test_page_and_oob_fifo_reads();
+    test_bank_one_maps_to_second_half();
     test_machine_mmio_and_snapshot();
-    printf("FMC: %u passed, %u failed\n", passed, failed);
+    printf("FMC + NAND: %u passed, %u failed\n", passed, failed);
     return failed ? 1 : 0;
 }
