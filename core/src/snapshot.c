@@ -1193,6 +1193,10 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
                 return false;
             break;
         case S5L_FMC_PHASE_PAGE_ADDRESS_DONE:
+            if ((f->page_operation != S5L_FMC_OP_READ &&
+                 f->page_operation != S5L_FMC_OP_PROGRAM) || !f->page_valid)
+                return false;
+            break;
         case S5L_FMC_PHASE_PAGE_ADDRESS_ACKED:
         case S5L_FMC_PHASE_PAGE_CONFIRM:
         case S5L_FMC_PHASE_PAGE_DATA_COMMAND:
