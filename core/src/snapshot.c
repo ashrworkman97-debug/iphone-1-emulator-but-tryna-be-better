@@ -1172,7 +1172,8 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
          f->phase == S5L_FMC_PHASE_PAGE_WRITE_FIFO ||
          f->phase == S5L_FMC_PHASE_PAGE_PROGRAM_COMPLETE ||
          f->phase == S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_ACKED ||
-         f->phase == S5L_FMC_PHASE_PAGE_ERASE_COMPLETE) &&
+         f->phase == S5L_FMC_PHASE_PAGE_ERASE_COMPLETE ||
+         f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMPLETE) &&
         (f->status & S5L_FMC_STATUS_ADDR_DONE) != 0u)
         return false;
 
