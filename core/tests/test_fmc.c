@@ -688,6 +688,62 @@ static void test_program_buffer_preserves_cleared_nand_bits(void) {
     nand_sparse_free(&nand);
 }
 
+static void prepare_completed_page_read(s5l_fmc_t *f,
+                                       nand_sparse_t *nand) {
+    prepare_bank(f, nand);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_ADDRESS, 0u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_DATA_COUNT, 0u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    (void)s5l_fmc_read(f, nand, S5L_FMC_REG_FIFO);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_DATA_COUNT, 3u);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    (void)s5l_fmc_read(f, nand, S5L_FMC_REG_FIFO);
+    s5l_fmc_write(f, nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO |
+                  S5L_FMC_CONTROL_CLEAR_WRITE_FIFO);
+}
+
+static void test_read_to_program_and_erase_transitions(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate NAND");
+    s5l_fmc_t f = {0};
+
+    prepare_completed_page_read(&f, &nand);
+    CHECK(f.phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
+          f.fifo_kind == S5L_FMC_FIFO_NONE,
+          "read page must return to an idle FIFO state before next operation");
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_PROGRAM);
+    CHECK(f.phase == S5L_FMC_PHASE_PAGE_PROGRAM_ADDRESS_COMMAND &&
+          f.page_operation == S5L_FMC_OP_PROGRAM,
+          "program must be accepted directly after a completed page read");
+
+    prepare_completed_page_read(&f, &nand);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_BLOCK_ERASE);
+    CHECK(f.phase == S5L_FMC_PHASE_PAGE_ERASE_ADDRESS_COMMAND &&
+          f.page_operation == S5L_FMC_OP_ERASE,
+          "block erase must be accepted directly after a completed page read");
+    CHECK(f.rejected == 0u,
+          "valid read-to-program/erase transitions must not be rejected");
+    nand_sparse_free(&nand);
+}
+
 static void test_snapshot_rejects_different_nand_media(void) {
     s5l8900_t m;
     if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
@@ -795,6 +851,7 @@ int main(void) {
     test_page_read_uses_machine_dma_fifo();
     test_program_and_erase_through_dma();
     test_program_buffer_preserves_cleared_nand_bits();
+    test_read_to_program_and_erase_transitions();
     test_snapshot_rejects_different_nand_media();
     test_machine_mmio_and_snapshot();
     printf("FMC + NAND: %u passed, %u failed\n", passed, failed);
