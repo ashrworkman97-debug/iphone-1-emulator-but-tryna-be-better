@@ -53,6 +53,12 @@ static bool m68_attach(s5l8900_t *m) {
     if (!m->camera_sensor || !s5l_mt9d112_init(m->camera_sensor)) return false;
     s5l_mt9d112_bind(m->camera_sensor, &camera);
     if (!s5l_i2c_attach(&m->i2c[1], &camera)) return false;
+    if (!s5l_gpio_watch(&m->gpio, 0x0605u, m->camera_sensor,
+                        s5l_mt9d112_power_pin)) return false;
+    if (!s5l_gpio_watch(&m->gpio, 0x0a01u, m->camera_sensor,
+                        s5l_mt9d112_standby_pin)) return false;
+    if (!s5l_gpio_watch(&m->gpio, 0x0a02u, m->camera_sensor,
+                        s5l_mt9d112_reset_pin)) return false;
 
     s5l_spi_slave_t mpl;
     s5l_spi_mpl_bind(&mpl, &m->spi[0]);
