@@ -101,6 +101,7 @@ function releaseInputs() {
 }
 async function start(recovery = null) {
   track('emulator started', {recovery:Boolean(recovery)});
+  webcam.stop('The emulator is restarting. Webcam permission was released.');
   ready = false; paused = false;
   $('boot-loader').hidden = false;
   $('boot-loader').dataset.state = 'loading';
@@ -665,6 +666,7 @@ $('recover').addEventListener('click', async () => {
 });
 setInterval(() => save(false), 30000);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) webcam.stop('Page hidden. Webcam permission was released.');
   if (!ready) return;
   releaseInputs().catch(() => {});
   if (document.hidden) { save(false); call('pause', {value:true}).catch(() => {}); }
