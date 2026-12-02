@@ -2095,6 +2095,50 @@ uint32_t s5l_i2c_read(s5l_i2c_t *bus, uint32_t off);
 void     s5l_i2c_write(s5l_i2c_t *bus, uint32_t off, uint32_t val);
 bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 
+/* -------------------------------------------- Micron MT9D112 camera sensor ---
+ *
+ * The original iPhone's rear camera is a 2 MP Micron MT9D112. Its I2C address
+ * is 0x3c (the 8-bit write/read address pair is 0x78/0x79). The sensor uses
+ * 16-bit register addresses and 16-bit register data, MSB first.
+ *
+ * The register image is heap-owned because the 16-bit address space is large.
+ * I2C callback pointers are host wiring; the parser position and register
+ * contents are guest-visible and are serialized in snapshots.
+ */
+#define MT9D112_I2C_ADDR          0x3cu
+#define MT9D112_REGISTER_WORDS    32768u
+#define MT9D112_REG_CHIP_VERSION  0x3000u
+#define MT9D112_REG_RESET_CONTROL 0x301au
+#define MT9D112_REG_PARALLEL      0x301au
+#define MT9D112_REG_I2C_ID        0x31fcu
+#define MT9D112_CHIP_VERSION      0x1580u
+#define MT9D112_RESET_DEFAULT     0x0248u
+#define MT9D112_PARALLEL_ENABLE   0x0080u
+#define MT9D112_STREAM_ENABLE     0x0004u
+
+typedef struct {
+    uint16_t *regs;             /* 32K 16-bit register words, host allocation */
+    uint16_t reg_addr;          /* current 16-bit byte address */
+    uint8_t address_high;
+    uint8_t write_high;
+    uint8_t byte_phase;         /* 0/1: register pointer, 2/3: register data */
+    bool reading;
+    bool read_low;
+    bool pointer_valid;
+    uint64_t transactions;
+    uint64_t bytes_written;
+    uint64_t bytes_read;
+    uint64_t ignored_writes;
+} s5l_mt9d112_t;
+
+bool     s5l_mt9d112_init(s5l_mt9d112_t *sensor);
+void     s5l_mt9d112_reset(s5l_mt9d112_t *sensor);
+void     s5l_mt9d112_free(s5l_mt9d112_t *sensor);
+void     s5l_mt9d112_bind(s5l_mt9d112_t *sensor, s5l_i2c_slave_t *slave);
+uint16_t s5l_mt9d112_peek(const s5l_mt9d112_t *sensor, uint16_t reg);
+bool     s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor);
+bool     s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor);
+
 /* ------------------------------------------------- PCF50635 PMU / RTC ---
  * The device tree names `pmu,pcf50635` at seven-bit address 0x73 on i2c0.
  * Its register pointer is one byte and auto-increments.  Written registers are
@@ -4052,6 +4096,8 @@ typedef struct {
     s5l_clcd_t  clcd;
     s5l_tvout_t tvout;
     s5l_i2c_t   i2c[S5L8900_I2C_COUNT];
+    /* M68's rear camera sensor on I2C1; NULL on N82. */
+    s5l_mt9d112_t *camera_sensor;
     s5l_pcf50635_t pmu;
     /* The WM8991 on i2c0 address 0x1B, and the two I2S windows. The codec and
      * the transport are one unit and land together on purpose: a codec that
