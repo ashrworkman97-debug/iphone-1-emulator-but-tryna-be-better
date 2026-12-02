@@ -33,6 +33,9 @@ bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
 void nand_sparse_free(nand_sparse_t *n);
 uint32_t nand_sparse_total_pages(const nand_sparse_t *n);
 size_t nand_sparse_allocated_pages(const nand_sparse_t *n);
+/* Return the number of materialized pages and optionally collect their indices. */
+size_t nand_sparse_page_indices(const nand_sparse_t *n, uint32_t *out,
+                                size_t capacity);
 /* Stable content identity for matching CPU/device checkpoints to this media. */
 uint64_t nand_sparse_fingerprint(const nand_sparse_t *n);
 
