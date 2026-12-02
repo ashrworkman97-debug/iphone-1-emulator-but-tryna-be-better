@@ -176,7 +176,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK((s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS, "second page ready status did not read");
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
@@ -185,7 +185,7 @@ static void test_page_and_oob_fifo_reads(void) {
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_PAGE_SIZE - 1u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     bool all_ones = true;
     for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++)
         if (s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) != 0xffffffffu)
@@ -503,7 +503,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS,
           "successful NAND program did not report ready status");
@@ -545,7 +545,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS,
           "successful block erase did not report ready status");
@@ -574,7 +574,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
-                  S5L_FMC_CONTROL_READ_DATA_BASIC_BASIC);
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           (S5L_FMC_READY_STATUS | 1u),
           "bad-block erase did not report NAND FAIL status");
