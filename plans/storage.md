@@ -134,10 +134,26 @@ are still required before this milestone can be called guest-validated.
    large RAM-disk reservation. Measure guest free/wired memory and repeat real
    app workflows. Do not infer `/dev/disk0s1` readiness merely from an FMC ID.
 
+## Sparse NAND core primitive added
+
+The core now has a separate `nand_sparse_t` raw-device implementation. Erased
+pages are implicit, programmed data and OOB bytes are allocated per page, page
+programming preserves NAND's 1-to-0 rule, and block erase removes materialized
+pages. The existing dense `nand_t` API and its persistence format are unchanged.
+The native test target covers erased multi-gigabyte geometries, sparse allocation,
+data/OOB round trips, illegal bit transitions, bad blocks, hash-table growth,
+and erase reclamation.
+
+This is deliberately a backing primitive, not yet a guest-visible flash
+milestone: `s5l8900_t` does not own or attach this store to the FMC, and these
+sparse pages are not yet saved to host/browser persistent storage or tied to a
+snapshot generation. The next integration must connect the measured FMC
+transaction and PL080 DMA behavior to this store, then add durable page storage.
+
 ## Backing and persistence constraints
 
-Before provisioning a supported multi-gigabyte geometry, replace the raw helper's
-eager full-device allocation with sparse page backing: erased pages are implicit,
+Before provisioning a supported multi-gigabyte geometry, connect the new sparse
+page backend to the raw NAND device and FMC: erased pages are implicit,
 written data/OOB pages are materialized, and block erase removes their entries.
 The backing remains outside guest DRAM; host allocation and guest physical memory
 must not be conflated. Preserve the existing small-device tests and add sparse
