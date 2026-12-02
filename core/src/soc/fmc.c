@@ -155,6 +155,7 @@ static void fmc_start_page_address(s5l_fmc_t *f,
     f->page_index = (uint32_t)global_page;
     f->page_cursor = column;
     f->page_valid = 1u;
+    f->page_first_transfer = 1u;
     f->status |= S5L_FMC_STATUS_ADDR_DONE;
     f->phase = S5L_FMC_PHASE_PAGE_ADDRESS_DONE;
     f->control = 0u;
@@ -288,7 +289,17 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                        fmc_state_has_id_source(f, nand) &&
                        f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
                        f->page_valid) {
-                f->phase = S5L_FMC_PHASE_PAGE_DATA_COMMAND;
+                if (f->page_first_transfer) {
+                    /* Exit NAND status mode and resume data-out for the
+                     * page whose address was latched before the status poll. */
+                    f->page_first_transfer = 0u;
+                    f->phase = S5L_FMC_PHASE_PAGE_DATA_COMMAND;
+                } else {
+                    /* The current page's requested byte ranges were consumed;
+                     * this READ begins a fresh address cycle for the next page. */
+                    f->page_valid = 0u;
+                    f->phase = S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND;
+                }
             } else {
                 f->rejected++;
             }
