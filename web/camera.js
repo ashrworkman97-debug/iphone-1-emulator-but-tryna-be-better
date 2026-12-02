@@ -32,8 +32,12 @@ export class WebcamCamera {
     return this.running;
   }
 
+  get busy() {
+    return this.running || this.pending;
+  }
+
   async start() {
-    if (this.running || this.pending) return;
+    if (this.busy) return;
     if (!globalThis.isSecureContext) {
       throw new Error('Webcam access requires HTTPS or localhost.');
     }
