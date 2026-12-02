@@ -120,17 +120,49 @@ size_t nand_sparse_allocated_pages(const nand_sparse_t *n) {
     return n ? n->allocated_pages : 0u;
 }
 
+nand_status_t nand_sparse_read_bytes(const nand_sparse_t *n, uint32_t page,
+                                     uint32_t offset, uint8_t *out,
+                                     size_t length) {
+    if (!n || !n->buckets || page >= n->total_pages ||
+        (length && !out)) return NAND_ERR_RANGE;
+    uint64_t total = (uint64_t)n->page_size + n->spare_size;
+    if ((uint64_t)offset > total || (uint64_t)length > total - offset)
+        return NAND_ERR_RANGE;
+    if (!length) return NAND_OK;
+
+    nand_sparse_page_t *p = find_page(n, page);
+    size_t done = 0;
+    while (done < length) {
+        uint64_t at = (uint64_t)offset + done;
+        size_t segment;
+        const uint8_t *source = NULL;
+        if (at < n->page_size) {
+            segment = n->page_size - (size_t)at;
+            if (p) source = p->bytes + (size_t)at;
+        } else {
+            size_t spare_at = (size_t)(at - n->page_size);
+            segment = n->spare_size - spare_at;
+            if (p) source = p->bytes + n->page_size + spare_at;
+        }
+        if (segment > length - done) segment = length - done;
+        if (source) memcpy(out + done, source, segment);
+        else memset(out + done, 0xff, segment);
+        done += segment;
+    }
+    return NAND_OK;
+}
+
 nand_status_t nand_sparse_read_page(const nand_sparse_t *n, uint32_t page,
                                     uint8_t *data, uint8_t *spare) {
     if (!n || !n->buckets || page >= n->total_pages) return NAND_ERR_RANGE;
-    nand_sparse_page_t *p = find_page(n, page);
     if (data) {
-        if (p) memcpy(data, p->bytes, n->page_size);
-        else memset(data, 0xff, n->page_size);
+        nand_status_t st = nand_sparse_read_bytes(n, page, 0u, data, n->page_size);
+        if (st != NAND_OK) return st;
     }
     if (spare && n->spare_size) {
-        if (p) memcpy(spare, p->bytes + n->page_size, n->spare_size);
-        else memset(spare, 0xff, n->spare_size);
+        nand_status_t st = nand_sparse_read_bytes(n, page, n->page_size,
+                                                  spare, n->spare_size);
+        if (st != NAND_OK) return st;
     }
     return NAND_OK;
 }
