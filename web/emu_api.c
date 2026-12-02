@@ -338,22 +338,23 @@ int emu_load_nand_image(const uint8_t *bytes, size_t length) {
 
 EMSCRIPTEN_KEEPALIVE
 uint8_t *emu_save_nand_image(void) {
-    free(saved_nand_image);
-    saved_nand_image = NULL;
-    saved_nand_image_size = 0u;
     if (!machine_ready || !machine.nand) {
         set_error("machine NAND is not initialized");
         return NULL;
     }
-    storage_status_t status =
-        storage_encode_sparse_nand(machine.nand, &saved_nand_image,
-                                   &saved_nand_image_size);
-    if (status != STORAGE_OK) {
-        free(saved_nand_image);
-        saved_nand_image = NULL;
-        saved_nand_image_size = 0u;
-        set_error(storage_strerror(status));
-        return NULL;
+    /* emu_snapshot_begin() freezes NAND beside the CPU checkpoint. Reuse that
+     * owned image so later guest writes cannot create a mismatched pair. */
+    if (!saved_nand_image) {
+        storage_status_t status =
+            storage_encode_sparse_nand(machine.nand, &saved_nand_image,
+                                       &saved_nand_image_size);
+        if (status != STORAGE_OK) {
+            free(saved_nand_image);
+            saved_nand_image = NULL;
+            saved_nand_image_size = 0u;
+            set_error(storage_strerror(status));
+            return NULL;
+        }
     }
     return saved_nand_image;
 }
@@ -644,14 +645,32 @@ void emu_free_snapshot(void) {
     free(saved_snapshot);
     saved_snapshot = NULL;
     saved_snapshot_size = 0u;
+    free(saved_nand_image);
+    saved_nand_image = NULL;
+    saved_nand_image_size = 0u;
 }
 
 EMSCRIPTEN_KEEPALIVE
 int emu_snapshot_begin(void) {
     emu_free_snapshot();
-    if (!machine_ready) { set_error("machine is not initialized"); return -1; }
+    if (!machine_ready || !machine.nand) {
+        set_error("machine is not initialized");
+        return -1;
+    }
     snapshot_status_t status = snapshot_capture_begin(&machine, &snapshot_capture);
-    if (status != SNAP_OK) { set_error(snapshot_strerror(status)); return -2; }
+    if (status != SNAP_OK) {
+        set_error(snapshot_strerror(status));
+        return -2;
+    }
+    /* Freeze committed NAND at the same synchronous boundary as the CPU copy. */
+    storage_status_t media = storage_encode_sparse_nand(
+        machine.nand, &saved_nand_image, &saved_nand_image_size);
+    if (media != STORAGE_OK) {
+        snapshot_capture_free(snapshot_capture);
+        snapshot_capture = NULL;
+        set_error(storage_strerror(media));
+        return -3;
+    }
     return 0;
 }
 
