@@ -271,9 +271,6 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_CONFIG_BANK0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
-    /* The S5L DMA path sets FMCTRL0_ENABLEDMA while transferring FIFO data. */
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
-                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page_index << 16);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
@@ -297,6 +294,9 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
+    /* The S5L DMA path sets FMCTRL0_ENABLEDMA for each data-out request. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
 
     const uint32_t dmac_cfg = 0x00001000u | 0x00008000u | 1u;
     const uint32_t dmac_ctrl = (2u << 18) | (2u << 21) |
@@ -489,6 +489,9 @@ static void test_program_and_erase_through_dma(void) {
     /* Program-confirm is the only point where raw NAND is changed. */
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_PROGRAM_CONFIRM);
+    /* nand_wait_status_ready() disables the DMA-enable bit for polling. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0);
     CHECK(nand_sparse_read_page(m.nand, page, back, spare_back) == NAND_OK,
           "could not read back the programmed NAND page");
     CHECK(memcmp(back, data, sizeof data) == 0,
@@ -511,6 +514,8 @@ static void test_program_and_erase_through_dma(void) {
 
     /* Block erase is a separate row-address transaction and erases the whole
      * NAND block containing the page, reclaiming its sparse page allocation. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_BLOCK_ERASE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
@@ -552,6 +557,8 @@ static void test_program_and_erase_through_dma(void) {
     /* A bad-block erase completes its command path but reports NAND FAIL in
      * the status byte; it must not be mistaken for an FMC protocol rejection. */
     nand_sparse_mark_bad(m.nand, page / NAND_DEFAULT_PAGES_PER_BLOCK);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_BLOCK_ERASE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
