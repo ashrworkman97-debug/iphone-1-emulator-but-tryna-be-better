@@ -1449,7 +1449,7 @@ unsigned s5l_gpioic_cascade(unsigned group);
  */
 #define S5L_GPIO_PORTS      25u    /* #gpio-ports, groups 0..24 */
 #define S5L_GPIO_WORDS      (S5L8900_DEV_SIZE / 4u)
-#define S5L_GPIO_WATCHERS   4u
+#define S5L_GPIO_WATCHERS   5u
 
 /* The function-select register: `fsel-offset {0x00000320}` in the device tree,
  * and the only offset on this page run59 saw the guest touch. */
@@ -2125,6 +2125,14 @@ typedef struct {
     bool reading;
     bool read_low;
     bool pointer_valid;
+    bool power_on;
+    bool standby;
+    bool reset_released;
+    bool clock_enabled;
+    uint64_t power_edges;
+    uint64_t standby_edges;
+    uint64_t reset_edges;
+    uint64_t clock_changes;
     uint64_t transactions;
     uint64_t bytes_written;
     uint64_t bytes_read;
@@ -2138,6 +2146,11 @@ void     s5l_mt9d112_bind(s5l_mt9d112_t *sensor, s5l_i2c_slave_t *slave);
 uint16_t s5l_mt9d112_peek(const s5l_mt9d112_t *sensor, uint16_t reg);
 bool     s5l_mt9d112_parallel_enabled(const s5l_mt9d112_t *sensor);
 bool     s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor);
+bool     s5l_mt9d112_ready(const s5l_mt9d112_t *sensor);
+void     s5l_mt9d112_power_pin(void *ctx, bool level);
+void     s5l_mt9d112_standby_pin(void *ctx, bool level);
+void     s5l_mt9d112_reset_pin(void *ctx, bool level);
+void     s5l_mt9d112_clock_function(s5l_mt9d112_t *sensor, unsigned function);
 
 /* ------------------------------------------------- PCF50635 PMU / RTC ---
  * The device tree names `pmu,pcf50635` at seven-bit address 0x73 on i2c0.
