@@ -298,7 +298,7 @@ static void fmc_write_fifo(s5l_fmc_t *f, uint32_t value) {
             f->rejected++;
             return;
         }
-        f->write_buffer[at] = (uint8_t)(value >> (8u * lane));
+        f->write_buffer[at] &= (uint8_t)(value >> (8u * lane));
         f->fifo_pos++;
     }
 }
