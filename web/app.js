@@ -63,8 +63,8 @@ function controls() {
   $('offline').disabled = !ready || preparingOffline || !('serviceWorker' in navigator);
   $('storage').disabled = !ready || saving;
   $('camera-source').disabled = !ready || saving;
-  $('camera-connect').disabled = !ready || webcam.active;
-  $('camera-disconnect').disabled = !webcam.active;
+  $('camera-connect').disabled = !ready || webcam.busy;
+  $('camera-disconnect').disabled = !webcam.busy;
   canvas.style.pointerEvents = ready && !paused ? '' : 'none';
 }
 function fail(error) {
@@ -449,7 +449,7 @@ $('camera-close').addEventListener('click', () => {
   $('camera-source').setAttribute('aria-expanded', 'false');
 });
 $('camera-connect').addEventListener('click', async () => {
-  if (!ready || webcam.active) return;
+  if (!ready || webcam.busy) return;
   $('camera-connect').disabled = true;
   $('camera-status').textContent = 'Waiting for browser camera permission…';
   try {
@@ -655,7 +655,8 @@ $('reset').addEventListener('click', async () => {
   catch (error) { fail(error); }
   finally { saving = false; controls(); }
 });
-$('retry').addEventListener('click', () => { track('emulator retry requested'); start().catch(fail); });
+$('retry').addEventListener('click', () => { track('emulator retry requested'); start().catch(fail);
+window.addEventListener('pagehide', () => webcam.stop('Page closed. Webcam permission was released.'), {once:true}); });
 $('recover').addEventListener('click', async () => {
   try {
     const previous = await readCheckpoint('previous');
