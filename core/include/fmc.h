@@ -90,6 +90,7 @@ typedef struct {
     uint8_t selected_bank;
     uint8_t fifo_kind;
     uint8_t page_valid;
+    uint8_t page_first_transfer;
 } s5l_fmc_t;
 
 void s5l_fmc_reset(s5l_fmc_t *fmc);
