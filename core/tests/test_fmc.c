@@ -271,6 +271,9 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_CONFIG_BANK0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
+    /* The S5L DMA path sets FMCTRL0_ENABLEDMA while transferring FIFO data. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page_index << 16);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
@@ -398,6 +401,8 @@ static void test_program_and_erase_through_dma(void) {
           "program page address phase did not complete");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_ADDR_DONE);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
 
     const uint32_t m2p_cfg = 0x00000800u | 0x00008000u | 1u;
     const uint32_t m2p_ctrl = (2u << 18) | (2u << 21) |
