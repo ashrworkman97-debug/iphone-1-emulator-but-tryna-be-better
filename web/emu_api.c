@@ -1,6 +1,7 @@
 #include "board.h"
 #include "bringup_os1.h"
 #include "snapshot.h"
+#include "storage.h"
 #include "devicetree.h"
 #ifdef S5LBOX_WASM_JIT
 #include "jit-runtime.h"
@@ -45,6 +46,8 @@ static uint64_t button_down_ticks[S5L_BUTTON_COUNT];
 static uint8_t *saved_snapshot;
 static size_t saved_snapshot_size;
 static snapshot_capture_t *snapshot_capture;
+static uint8_t *saved_nand_image;
+static size_t saved_nand_image_size;
 
 EMSCRIPTEN_KEEPALIVE int emu_release_inputs(void);
 
@@ -148,6 +151,9 @@ static void release_machine(void) {
     free(saved_snapshot);
     saved_snapshot = NULL;
     saved_snapshot_size = 0u;
+    free(saved_nand_image);
+    saved_nand_image = NULL;
+    saved_nand_image_size = 0u;
     if (machine_ready) {
         s5l8900_free(&machine);
         machine_ready = false;
@@ -306,6 +312,62 @@ int emu_init(const uint8_t *kernel, size_t kernel_size,
         return -5;
     }
     return 0;
+}
+
+/* Sparse NAND is host-owned device state, deliberately separate from the CPU
+ * checkpoint. The browser persists both buffers in one IndexedDB record and
+ * imports NAND before loading the matching snapshot fingerprint. */
+EMSCRIPTEN_KEEPALIVE
+int emu_load_nand_image(const uint8_t *bytes, size_t length) {
+    if (!machine_ready || !machine.nand) {
+        set_error("machine NAND is not initialized");
+        return -1;
+    }
+    if (!bytes || !length) {
+        set_error("NAND image is empty");
+        return -2;
+    }
+    storage_status_t status =
+        storage_decode_sparse_nand(machine.nand, bytes, length);
+    if (status != STORAGE_OK) {
+        set_error(storage_strerror(status));
+        return -3;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint8_t *emu_save_nand_image(void) {
+    free(saved_nand_image);
+    saved_nand_image = NULL;
+    saved_nand_image_size = 0u;
+    if (!machine_ready || !machine.nand) {
+        set_error("machine NAND is not initialized");
+        return NULL;
+    }
+    storage_status_t status =
+        storage_encode_sparse_nand(machine.nand, &saved_nand_image,
+                                   &saved_nand_image_size);
+    if (status != STORAGE_OK) {
+        free(saved_nand_image);
+        saved_nand_image = NULL;
+        saved_nand_image_size = 0u;
+        set_error(storage_strerror(status));
+        return NULL;
+    }
+    return saved_nand_image;
+}
+
+EMSCRIPTEN_KEEPALIVE
+size_t emu_nand_image_size(void) {
+    return saved_nand_image_size;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void emu_free_nand_image(void) {
+    free(saved_nand_image);
+    saved_nand_image = NULL;
+    saved_nand_image_size = 0u;
 }
 
 EMSCRIPTEN_KEEPALIVE
