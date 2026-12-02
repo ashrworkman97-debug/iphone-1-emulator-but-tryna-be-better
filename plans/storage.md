@@ -193,21 +193,31 @@ publication, and a mounted filesystem remain future work. The existing dense
 
 ## Backing and persistence constraints
 
-The sparse NAND geometry is now attached to the guest FMC, but its pages are
-not durable across process restart. Native storage needs a transactional sparse
-page store; browser storage needs a bounded page cache and durable chunk format.
-Do not regress to eager multi-gigabyte allocation or use the dense whole-image
-container for the full physical device. Allocation-failure tests and storage
-integrity tests must cover both implementations.
+The core now exposes a native sparse NAND image format through
+`storage_save_sparse_nand()` and `storage_load_sparse_nand()`. It writes only
+materialized page/OOB records plus bad-block indices, sorted by physical index.
+The versioned header stores geometry and the media fingerprint; the payload
+has an integrity checksum. Loading builds a separate sparse device, rejects
+duplicate/noncanonical records, checks exact EOF and fingerprint, and only then
+replaces the live sparse device. Saving uses the existing same-directory
+temporary-file/atomic-replace path. Native round-trip, bad-block, checksum
+corruption, and transactional-load tests are included.
 
-A CPU/device checkpoint now carries the NAND geometry and committed-media
-fingerprint, and refuses to load against a different live medium. That closes
-the immediate mismatch hole for this in-memory backing. When durable media is
-added, replace the content fingerprint's role with an immutable NAND generation
-identifier and commit the checkpoint-to-generation reference atomically,
-retaining the previous valid pair. Include any in-flight controller/DMA state
-in checkpoints. Existing v39 RAM-disk profiles must remain loadable and must
-not silently acquire a different disk generation or geometry.
+The native persistence API is not yet wired to the emulator frontends, and the
+browser does not yet load/save these pages through IndexedDB. A new emulator
+process still starts with erased RAM-backed sparse NAND unless its host layer
+loads a saved image first. Do not use the dense whole-image container for the
+physical device or regress to eager multi-gigabyte allocation.
+
+A CPU/device checkpoint carries NAND geometry and the committed-media
+fingerprint and refuses to load against a different live medium. This prevents
+loading CPU state over different flash contents, but does not yet atomically
+bind a checkpoint to a durable NAND generation. When frontends are wired to
+sparse images, load the chosen generation before restoring the checkpoint and
+commit the checkpoint-to-generation reference atomically, retaining the
+previous valid pair. Include any in-flight controller/DMA state in checkpoints.
+Existing v39 RAM-disk profiles must remain loadable and must not silently
+acquire a different disk generation or geometry.
 
 Compaction is the verified current mitigation. This storage work removes its
 6.125 MiB free-space constraint only after real block I/O and persistence gates
