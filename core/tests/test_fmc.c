@@ -108,8 +108,8 @@ static void test_page_and_oob_fifo_reads(void) {
                   S5L_FMC_CONTROL_READ_DATA);
     CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == 0xffffff40u,
           "ready-status FIFO did not report NAND ready");
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
 
     /* The S5L page driver performs two transfers, not one combined 2112-byte
@@ -126,8 +126,8 @@ static void test_page_and_oob_fifo_reads(void) {
         CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == expected,
               "page FIFO word did not match NAND data bytes");
     }
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     CHECK(f.page_cursor == NAND_DEFAULT_PAGE_SIZE,
           "page cursor did not advance to the spare area");
 
@@ -143,8 +143,8 @@ static void test_page_and_oob_fifo_reads(void) {
         CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_FIFO) == expected,
               "OOB FIFO word did not match spare bytes");
     }
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     CHECK(f.page_cursor == NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
           "page cursor did not reach the end of data plus OOB");
     CHECK(f.rejected == 0u, "valid page/OOB transfer was rejected");
@@ -247,8 +247,8 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_CONTROL_READ_DATA);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS, "NAND status register did not report ready");
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
 
@@ -274,8 +274,8 @@ static void test_page_read_uses_machine_dma_fifo(void) {
           "DMA did not copy actual NAND main-data bytes into guest RAM");
     CHECK(m.fmc.fifo_pos == NAND_DEFAULT_PAGE_SIZE,
           "FMC main-data FIFO count did not complete");
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     m.bus.write32(m.bus.ctx, dmac + 0x008u, 1u); /* clear channel 0 TC */
 
     /* Transfer 2: the 64-byte spare/OOB area, continuing at the same page. */
@@ -299,8 +299,8 @@ static void test_page_read_uses_machine_dma_fifo(void) {
           "DMA total byte count did not match main plus OOB transfers");
     CHECK(m.fmc.fifo_pos == NAND_DEFAULT_SPARE_SIZE,
           "FMC OOB FIFO count did not complete");
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
-                  S5L_FMC_STATUS_DATA_READY);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     CHECK(m.fmc.page_cursor ==
           NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
           "two DMA transfers did not consume exactly one NAND page and OOB");
