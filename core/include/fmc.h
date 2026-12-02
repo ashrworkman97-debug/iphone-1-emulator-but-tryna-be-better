@@ -1,9 +1,10 @@
 /*
  * S5L8900 — M68 NAND Flash Memory Controller.
  *
- * The 1A543a READ ID sequence is directly measured. Page address/read-data
- * phases use the same register/FIFO contract as the S5L flash-controller
- * family; they remain subject to validation against an unmodified 1A543a boot.
+ * The 1A543a reset/READ ID sequence is directly measured. Page read, program,
+ * and block erase use the register/FIFO command flow of the related S5L
+ * controller family and remain subject to validation against an unchanged
+ * iPhone1,1 1A543a boot.
  */
 #ifndef S5LBOX_FMC_H
 #define S5LBOX_FMC_H
