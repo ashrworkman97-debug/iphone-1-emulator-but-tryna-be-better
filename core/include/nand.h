@@ -48,7 +48,8 @@ typedef enum {
     NAND_OK = 0,
     NAND_ERR_RANGE,            /* page or block out of range      */
     NAND_ERR_BAD_BLOCK,        /* block marked bad                */
-    NAND_ERR_NOT_ERASED        /* NAND can only clear bits: erase first */
+    NAND_ERR_NOT_ERASED,       /* NAND can only clear bits: erase first */
+    NAND_ERR_NOMEM              /* sparse page allocation failed */
 } nand_status_t;
 
 bool nand_init(nand_t *n, uint32_t page_size, uint32_t spare_size,
