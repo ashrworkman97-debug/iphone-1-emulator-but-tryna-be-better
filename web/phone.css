@@ -156,6 +156,47 @@ button:disabled { cursor: default; }
 #import:disabled { cursor: default; }
 .control-divider { width: 1px; height: 12px; margin: 0 4px; background: #d7d3cc; }
 
+
+.camera-panel {
+  width: 100%;
+  margin: 12px auto 0;
+  padding: 14px;
+  border: 1px solid #dedad2;
+  border-radius: 12px;
+  background: #fffefa;
+  text-align: left;
+  box-shadow: 0 5px 18px #25231b0a;
+}
+.camera-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.camera-header h2 { margin: 0; color: #292823; font-size: 15px; font-weight: 650; }
+.camera-header p { margin: 4px 0 0; color: #858078; font-size: 11px; line-height: 1.5; }
+.camera-preview-wrap {
+  position: relative;
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
+  margin: 12px auto 0;
+  overflow: hidden;
+  border: 1px solid #e2ded6;
+  border-radius: 8px;
+  background: #181818;
+}
+#camera-preview { display: block; width: 100%; height: 100%; object-fit: cover; }
+.camera-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  color: #b8b4ac;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+#camera-preview[srcObject] + .camera-placeholder { display: none; }
+.camera-actions { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+.camera-note { margin: 10px 1px 0; color: #8c8274; font-size: 10px; line-height: 1.6; }
+
 .storage-panel {
   width: 100%;
   margin: 12px auto 0;
