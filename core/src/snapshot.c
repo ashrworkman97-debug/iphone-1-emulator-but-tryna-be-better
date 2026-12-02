@@ -224,7 +224,9 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * streams, the ring belongs to the live frontend. Byte format unchanged. */
 /* The serialized FMC controller includes its in-flight 2,112-byte page
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
-SNAP_SIZE_GUARD(s5l8900_t,         129920, "snap_mach");
+/* +8 bytes: M68's heap-owned camera sensor pointer is host wiring; its
+ * register image is serialized by snap_mt9d112(), not by raw struct copy. */
+SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
 #endif
 
 #define SNAPSHOT_LEGACY_V39 39u
@@ -834,6 +836,32 @@ static void snap_pmu(sn_io_t *io, s5l_pcf50635_t *p) {
         io->err = SNAP_ERR_CORRUPT;
 }
 
+static bool mt9d112_state_valid(const s5l_mt9d112_t *s) {
+    if (!s || !s->regs || s->byte_phase > 3u ||
+        (s->read_low && !s->reading) ||
+        (!s->pointer_valid && s->read_low) ||
+        s->regs[MT9D112_REG_CHIP_VERSION >> 1] != MT9D112_CHIP_VERSION ||
+        s->regs[MT9D112_REG_I2C_ID >> 1] != 0x7a78u)
+        return false;
+    return true;
+}
+
+static void snap_mt9d112(sn_io_t *io, s5l_mt9d112_t *s) {
+    if (!s || !s->regs) {
+        io->err = SNAP_ERR_CORRUPT;
+        return;
+    }
+    F16(s->reg_addr);
+    F8(s->address_high); F8(s->write_high); F8(s->byte_phase);
+    FB(s->reading); FB(s->read_low); FB(s->pointer_valid);
+    F64(s->transactions); F64(s->bytes_written);
+    F64(s->bytes_read); F64(s->ignored_writes);
+    for (unsigned i = 0; i < MT9D112_REGISTER_WORDS; i++)
+        F16(s->regs[i]);
+    if (sn_reading(io) && io->err == SNAP_OK && !mt9d112_state_valid(s))
+        io->err = SNAP_ERR_CORRUPT;
+}
+
 static bool codec_state_valid(const s5l_wm8991_t *c, bool wm8758) {
     if (!c || c->ptr >= WM8991_NREG ||
         c->wlen > WM8991_MAX_WRITE ||
@@ -1322,6 +1350,16 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
         s5l_fmc_reset(&m->fmc);
     }
 
+    if (m->camera_sensor) {
+        if (!sn_reading(io) || io->version >= 46u) {
+            snap_mt9d112(io, m->camera_sensor);
+        } else if (io->mode == SN_LOAD) {
+            /* v39/v45 predates the sensor model; restore its hardware reset
+             * state while retaining the destination machine's I2C callback. */
+            s5l_mt9d112_reset(m->camera_sensor);
+        }
+    }
+
     F64(m->unmapped_reads);
     F64(m->unmapped_writes);
     FA32(m->unmapped_addr, S5L_UNMAPPED_LOG);
@@ -1559,6 +1597,7 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
         else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V45 &&
                  version != SNAPSHOT_LEGACY_V39)
             io->err = SNAP_ERR_VERSION;
         else if (hlen != SNAP_HEADER_LEN)
@@ -1639,8 +1678,15 @@ static bool snap_machine_valid(const s5l8900_t *m) {
         m->i2c[0].slaves[0].ctx == &m->pmu &&
         m->i2c[0].slaves[1].addr == WM8758_I2C_ADDR &&
         m->i2c[0].slaves[1].ctx == &m->codec;
+    bool n82_camera_wiring =
+        m->camera_sensor == NULL && m->i2c[1].slave_count == 0u;
+    bool m68_camera_wiring =
+        m->camera_sensor != NULL && m->camera_sensor->regs != NULL &&
+        m->i2c[1].slave_count == 1u &&
+        m->i2c[1].slaves[0].addr == MT9D112_I2C_ADDR &&
+        m->i2c[1].slaves[0].ctx == m->camera_sensor;
     if ((!n82_wiring && !m68_wiring) ||
-        m->i2c[1].slave_count != 0u ||
+        (!n82_camera_wiring && !m68_camera_wiring) ||
         m->pmu.tick_hz != m->tb_hz)
         return false;
     /* The SPI board wiring, for the same reason. N82 has the transport-only
