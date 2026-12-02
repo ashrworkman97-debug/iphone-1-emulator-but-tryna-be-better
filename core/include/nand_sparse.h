@@ -24,6 +24,7 @@ typedef struct {
     nand_sparse_page_t **buckets;
     size_t bucket_count;
     size_t allocated_pages;
+    uint64_t fingerprint; /* geometry + committed page/OOB + bad-block contents */
 } nand_sparse_t;
 
 bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
@@ -32,6 +33,8 @@ bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
 void nand_sparse_free(nand_sparse_t *n);
 uint32_t nand_sparse_total_pages(const nand_sparse_t *n);
 size_t nand_sparse_allocated_pages(const nand_sparse_t *n);
+/* Stable content identity for matching CPU/device checkpoints to this media. */
+uint64_t nand_sparse_fingerprint(const nand_sparse_t *n);
 
 nand_status_t nand_sparse_read_page(const nand_sparse_t *n, uint32_t page,
                                     uint8_t *data, uint8_t *spare);
