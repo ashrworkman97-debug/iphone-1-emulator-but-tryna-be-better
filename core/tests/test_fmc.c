@@ -636,6 +636,58 @@ static void test_program_and_erase_through_dma(void) {
     s5l8900_free(&m);
 }
 
+static void test_program_buffer_preserves_cleared_nand_bits(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate sparse NAND");
+    const uint32_t page = 17u;
+    uint8_t original[NAND_DEFAULT_PAGE_SIZE];
+    uint8_t original_oob[NAND_DEFAULT_SPARE_SIZE];
+    uint8_t back[NAND_DEFAULT_PAGE_SIZE];
+    uint8_t back_oob[NAND_DEFAULT_SPARE_SIZE];
+    memset(original, 0xf0, sizeof original);
+    memset(original_oob, 0xe0, sizeof original_oob);
+    CHECK(nand_sparse_program_page(&nand, page, original, original_oob) == NAND_OK,
+          "could not seed previously programmed NAND page");
+
+    s5l_fmc_t f = {0};
+    prepare_bank(&f, &nand);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_PROGRAM);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS, page << 16);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+
+    /* Attempt to program all 1s over a page whose bits are already cleared.
+     * Real NAND leaves those cleared bits alone instead of raising them. */
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_PAGE_SIZE - 1u);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_WRITE_DATA);
+    for (unsigned i = 0; i < NAND_DEFAULT_PAGE_SIZE / 4u; i++)
+        s5l_fmc_write(&f, &nand, S5L_FMC_REG_FIFO, 0xffffffffu);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_PROGRAM_CONFIRM);
+
+    CHECK(nand_sparse_read_page(&nand, page, back, back_oob) == NAND_OK,
+          "could not read NAND after repeat programming");
+    CHECK(memcmp(back, original, sizeof original) == 0,
+          "programming 1s over 0s must not set cleared NAND bits");
+    CHECK(memcmp(back_oob, original_oob, sizeof original_oob) == 0,
+          "untouched OOB bytes must remain unchanged");
+    CHECK(f.page_status == S5L_FMC_READY_STATUS,
+          "legal repeat programming should report ready");
+    CHECK(f.rejected == 0u,
+          "legal 1-to-0 staging must not be treated as a program error");
+    nand_sparse_free(&nand);
+}
+
 static void test_snapshot_rejects_different_nand_media(void) {
     s5l8900_t m;
     if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
@@ -742,6 +794,7 @@ int main(void) {
     test_bank_one_maps_to_second_half();
     test_page_read_uses_machine_dma_fifo();
     test_program_and_erase_through_dma();
+    test_program_buffer_preserves_cleared_nand_bits();
     test_snapshot_rejects_different_nand_media();
     test_machine_mmio_and_snapshot();
     printf("FMC + NAND: %u passed, %u failed\n", passed, failed);
