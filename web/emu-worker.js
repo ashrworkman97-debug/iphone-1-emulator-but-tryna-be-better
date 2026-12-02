@@ -6,7 +6,7 @@ let framePointer, widthPointer, heightPointer, serialPointer, contactsPointer, a
 const AUDIO_FRAMES = 4096;
 const CAMERA_WIDTH = 320, CAMERA_HEIGHT = 240;
 const CAMERA_FRAME_BYTES = CAMERA_WIDTH * CAMERA_HEIGHT * 4;
-let cameraPointer;
+let cameraPointer, lastCameraOutputActive = false;
 let frameBuffer = new ArrayBuffer(320 * 480 * 4);
 let lastPixels = new Uint32Array(320 * 480);
 const darkPixels = new Uint32Array(320 * 480).fill(0xff000000);
@@ -220,7 +220,8 @@ async function start(message) {
     ['beginCapture','emu_snapshot_begin',[]], ['advanceCapture','emu_snapshot_advance',['number']],
     ['captureData','emu_snapshot_data',[]],
     ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]],
-    ['cameraFrame','emu_camera_set_frame',['number','number','number']], ['cameraClear','emu_camera_clear',[]]
+    ['cameraFrame','emu_camera_set_frame',['number','number','number']], ['cameraClear','emu_camera_clear',[]],
+    ['cameraOutputActive','emu_camera_output_active',[]]
   ].map(([key,name,args]) => [key, module.cwrap(name, 'number', args)]));
   framePointer = module._malloc(320 * 480 * 4);
   widthPointer = module._malloc(4); heightPointer = module._malloc(4);
@@ -256,9 +257,20 @@ onmessage = async ({data:message}) => {
           throw new Error('Camera frame must contain 320 by 240 RGBA pixels');
         module.HEAPU8.set(new Uint8Array(message.buffer), cameraPointer);
         check(api.cameraFrame(cameraPointer, CAMERA_WIDTH, CAMERA_HEIGHT));
+        {
+          const active = Boolean(api.cameraOutputActive());
+          if (active !== lastCameraOutputActive) {
+            lastCameraOutputActive = active;
+            send('camera-sensor-state', {active});
+          }
+        }
         return;
       }
-      case 'camera-clear': check(api.cameraClear()); return;
+      case 'camera-clear':
+        check(api.cameraClear());
+        lastCameraOutputActive = false;
+        send('camera-sensor-state', {active:false});
+        return;
       case 'button': check(api.button(message.which, Number(message.pressed))); break;
       case 'release': check(api.release()); break;
       case 'pause': check(api.release()); setPaused(Boolean(message.value)); present(true); break;
