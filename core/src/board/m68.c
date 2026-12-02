@@ -47,6 +47,12 @@ static bool m68_attach(s5l8900_t *m) {
     s5l_wm8758_bind(&m->codec, &codec);
     if (!s5l_i2c_attach(&m->i2c[0], &codec)) return false;
 
+    s5l_i2c_slave_t camera;
+    m->camera_sensor = calloc(1u, sizeof *m->camera_sensor);
+    if (!m->camera_sensor || !s5l_mt9d112_init(m->camera_sensor)) return false;
+    s5l_mt9d112_bind(m->camera_sensor, &camera);
+    if (!s5l_i2c_attach(&m->i2c[1], &camera)) return false;
+
     s5l_spi_slave_t mpl;
     s5l_spi_mpl_bind(&mpl, &m->spi[0]);
     if (!s5l_spi_attach(&m->spi[0], 0u, &mpl)) return false;
