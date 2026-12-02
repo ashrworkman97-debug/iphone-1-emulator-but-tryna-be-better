@@ -176,6 +176,7 @@ async function start(message) {
   const kernel = await load(manifest.kernel, 'iPhone OS');
   const tree = await load(manifest.devicetree, 'hardware profile');
   let snapshot = message.checkpoint ? new Uint8Array(message.checkpoint) : null;
+  const nandImage = message.nandImage ? new Uint8Array(message.nandImage) : null;
   let rootfs = null;
   if (!snapshot && manifest.snapshot) snapshot = await load(manifest.snapshot, 'your iPhone');
   if (!snapshot) rootfs = await load(manifest.rootfs, 'disk');
@@ -187,6 +188,12 @@ async function start(message) {
     check(module.ccall('emu_init', 'number', Array(7).fill('number'),
       [k, kernel.length, d, tree.length, r, rootfs?.length || 0, 256]));
   } finally { module._free(k); module._free(d); if (r) module._free(r); }
+  /* Restore media before the snapshot validates its NAND fingerprint. */
+  if (nandImage) {
+    const nandPtr = alloc(nandImage);
+    try { check(module.ccall('emu_load_nand_image', 'number', ['number','number'], [nandPtr, nandImage.length])); }
+    finally { module._free(nandPtr); }
+  }
   if (snapshot) {
     const s = alloc(snapshot);
     try { check(module.ccall('emu_load_snapshot', 'number', ['number','number'], [s, snapshot.length])); }
@@ -204,6 +211,8 @@ async function start(message) {
     ['contacts','emu_touch_contacts',['number','number']], ['button','emu_button',['number','number']],
     ['release','emu_release_inputs',[]], ['idle','emu_inputs_idle',[]],
     ['buttonState','emu_button_state',['number']], ['save','emu_save_snapshot',[]],
+    ['saveNand','emu_save_nand_image',[]], ['nandSize','emu_nand_image_size',[]],
+    ['loadNand','emu_load_nand_image',['number','number']],
     ['beginCapture','emu_snapshot_begin',[]], ['advanceCapture','emu_snapshot_advance',['number']],
     ['captureData','emu_snapshot_data',[]],
     ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]]
@@ -242,6 +251,11 @@ onmessage = async ({data:message}) => {
       case 'idle': send('reply', {id:message.id, idle:Boolean(api.idle())}); return;
       case 'restore': {
         jit?.reset();
+        if (message.nandBuffer) {
+          const nandData = new Uint8Array(message.nandBuffer), nandPtr = alloc(nandData);
+          try { check(api.loadNand(nandPtr, nandData.length)); }
+          finally { module._free(nandPtr); }
+        }
         const data = new Uint8Array(message.buffer), ptr = alloc(data);
         try { check(module.ccall('emu_load_snapshot','number',['number','number'],[ptr,data.length])); }
         finally { module._free(ptr); }
@@ -257,8 +271,9 @@ onmessage = async ({data:message}) => {
         if (capturing) throw new Error('A checkpoint is already being captured');
         capturing = true;
         const began = performance.now();
-        let buffer, captureMs, maxChunkMs = 0;
+        let buffer, nandBuffer, captureMs, maxChunkMs = 0;
         try {
+          /* Freeze CPU/device state and committed NAND at one boundary. */
           check(api.beginCapture());
           invalidateSchedule();
           // Ordinary foreground capture retains its elapsed-time anchor.
@@ -276,10 +291,14 @@ onmessage = async ({data:message}) => {
             if (complete) break;
           }
           const ptr = api.captureData(), length = api.size();
-          if (!ptr || !length) throw new Error('Checkpoint finalization failed');
+          const nandPtr = api.saveNand(), nandLength = api.nandSize();
+          if (!ptr || !length || !nandPtr || !nandLength)
+            throw new Error('Checkpoint or NAND media capture failed');
           const allocationStart = performance.now();
           buffer = new ArrayBuffer(length);
           const output = new Uint8Array(buffer);
+          nandBuffer = new ArrayBuffer(nandLength);
+          const nandOutput = new Uint8Array(nandBuffer);
           maxChunkMs = Math.max(maxChunkMs, performance.now() - allocationStart);
           for (let offset = 0; offset < length; offset += 1048576) {
             await yieldCapture();
@@ -287,8 +306,14 @@ onmessage = async ({data:message}) => {
             output.set(module.HEAPU8.subarray(ptr + offset, ptr + end), offset);
             maxChunkMs = Math.max(maxChunkMs, performance.now() - start);
           }
+          for (let offset = 0; offset < nandLength; offset += 1048576) {
+            await yieldCapture();
+            const start = performance.now(), end = Math.min(nandLength, offset + 1048576);
+            nandOutput.set(module.HEAPU8.subarray(nandPtr + offset, nandPtr + end), offset);
+            maxChunkMs = Math.max(maxChunkMs, performance.now() - start);
+          }
         } finally { api.freeSave(); capturing = false; }
-        send('reply', {id:message.id, buffer, captureMs, maxChunkMs, finalizeMs:performance.now() - began - captureMs}, [buffer]);
+        send('reply', {id:message.id, buffer, nandBuffer, captureMs, maxChunkMs, finalizeMs:performance.now() - began - captureMs}, [buffer, nandBuffer]);
         return;
       }
       default: throw new Error(`Unknown request: ${message.type}`);
