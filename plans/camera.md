@@ -61,8 +61,10 @@ the S5L8900 CAMIN pins.
 The remaining implementation is the AppleH1CamIn/S5L8900 CIF receiver, its
 guest-visible register map and DMA/frame-completion behavior, and the original
 camera driver's exact setup/stream sequence. The 1A543a CIF MMIO register and
-interrupt/DMA sequence have not been verified. Early iPhone reverse-engineering
-notes explicitly listed reversing AppleH1CameraInterface as unfinished work.
+interrupt/DMA sequence have not been verified. Early iPhone reverse-engineering notes explicitly listed reversing
+[AppleH1CameraInterface](https://github.com/planetbeing/iphonelinux/blob/4f5978c271d9bf913c94870380e305992f23bfb8/WISHLIST)
+as unfinished work. This is why this branch does not infer register offsets
+from a different Samsung CIF generation.
 A later Samsung FIMC register map is not treated as proof of equivalence.
 
 After the CIF path is understood, captured pixels must be exposed to the guest
