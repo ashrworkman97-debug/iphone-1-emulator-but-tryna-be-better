@@ -81,8 +81,17 @@ static bool setup_m68(s5l8900_t *machine) {
 
 static void test_real_sensor_is_attached_on_i2c1(void) {
     s5l8900_t machine;
-    CHECK(setup_m68(&machine), "could not initialize M68 board");
-    if (!machine.camera_sensor) return;
+    memset(&machine, 0, sizeof machine);
+    if (!setup_m68(&machine)) {
+        CHECK(false, "could not initialize M68 board");
+        s5l8900_free(&machine);
+        return;
+    }
+    if (!machine.camera_sensor) {
+        CHECK(false, "M68 board did not attach camera sensor");
+        s5l8900_free(&machine);
+        return;
+    }
     CHECK(machine.i2c[1].slave_count == 1u, "I2C1 slave count=%u", machine.i2c[1].slave_count);
     CHECK(machine.i2c[1].slaves[0].addr == MT9D112_I2C_ADDR,
           "sensor address=%02x", machine.i2c[1].slaves[0].addr);
@@ -102,8 +111,17 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
 
 static void test_register_words_auto_increment_and_controls(void) {
     s5l8900_t machine;
-    CHECK(setup_m68(&machine), "could not initialize M68 board");
-    if (!machine.camera_sensor) return;
+    memset(&machine, 0, sizeof machine);
+    if (!setup_m68(&machine)) {
+        CHECK(false, "could not initialize M68 board");
+        s5l8900_free(&machine);
+        return;
+    }
+    if (!machine.camera_sensor) {
+        CHECK(false, "M68 board did not attach camera sensor");
+        s5l8900_free(&machine);
+        return;
+    }
     s5l_i2c_t *bus = &machine.i2c[1];
 
     write_word(bus, 0x4000u, 0x1357u);
@@ -134,19 +152,31 @@ static void test_register_words_auto_increment_and_controls(void) {
 
 static void test_sensor_configuration_survives_snapshot(void) {
     s5l8900_t src, dst;
-    CHECK(setup_m68(&src), "source M68 init failed");
-    CHECK(setup_m68(&dst), "destination M68 init failed");
-    if (!src.camera_sensor || !dst.camera_sensor) {
+    memset(&src, 0, sizeof src);
+    memset(&dst, 0, sizeof dst);
+    bool src_ok = setup_m68(&src);
+    bool dst_ok = setup_m68(&dst);
+    CHECK(src_ok, "source M68 init failed");
+    CHECK(dst_ok, "destination M68 init failed");
+    if (!src_ok || !dst_ok || !src.camera_sensor || !dst.camera_sensor) {
         s5l8900_free(&src); s5l8900_free(&dst);
         return;
     }
     write_word(&src.i2c[1], 0x4000u, 0xa55au);
     uint8_t *snapshot = NULL;
     size_t length = 0;
-    CHECK(snapshot_save_mem(&src, &snapshot, &length) == SNAP_OK,
-          "sensor snapshot save failed");
-    CHECK(snapshot_load_mem(&dst, snapshot, length) == SNAP_OK,
-          "sensor snapshot restore failed");
+    snapshot_status_t saved = snapshot_save_mem(&src, &snapshot, &length);
+    CHECK(saved == SNAP_OK, "sensor snapshot save failed: %s",
+          snapshot_strerror(saved));
+    if (saved != SNAP_OK) {
+        free(snapshot);
+        s5l8900_free(&src); s5l8900_free(&dst);
+        return;
+    }
+    write_word(&dst.i2c[1], 0x4000u, 0x1111u);
+    snapshot_status_t loaded = snapshot_load_mem(&dst, snapshot, length);
+    CHECK(loaded == SNAP_OK, "sensor snapshot restore failed: %s",
+          snapshot_strerror(loaded));
     CHECK(dst.camera_sensor->regs[0x4000u >> 1] == 0xa55au,
           "sensor register did not restore");
     CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
