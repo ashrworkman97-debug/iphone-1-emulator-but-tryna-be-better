@@ -1,0 +1,219 @@
+#include "nand_sparse.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct nand_sparse_page {
+    uint32_t index;
+    struct nand_sparse_page *next;
+    uint8_t bytes[];
+};
+
+static size_t hash_page(uint32_t page, size_t mask) {
+    uint32_t x = page;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return (size_t)x & mask;
+}
+
+static nand_sparse_page_t *find_page(const nand_sparse_t *n, uint32_t page) {
+    if (!n || !n->buckets || !n->bucket_count) return NULL;
+    size_t slot = hash_page(page, n->bucket_count - 1u);
+    for (nand_sparse_page_t *p = n->buckets[slot]; p; p = p->next)
+        if (p->index == page) return p;
+    return NULL;
+}
+
+static void maybe_grow(nand_sparse_t *n) {
+    if (n->allocated_pages <= n->bucket_count * 3u / 4u ||
+        n->bucket_count > SIZE_MAX / (2u * sizeof *n->buckets)) return;
+    size_t count = n->bucket_count * 2u;
+    nand_sparse_page_t **b = calloc(count, sizeof *b);
+    if (!b) return;
+    for (size_t i = 0; i < n->bucket_count; i++) {
+        nand_sparse_page_t *p = n->buckets[i];
+        while (p) {
+            nand_sparse_page_t *next = p->next;
+            size_t slot = hash_page(p->index, count - 1u);
+            p->next = b[slot];
+            b[slot] = p;
+            p = next;
+        }
+    }
+    free(n->buckets);
+    n->buckets = b;
+    n->bucket_count = count;
+}
+
+static void unlink_page(nand_sparse_t *n, uint32_t page) {
+    size_t slot = hash_page(page, n->bucket_count - 1u);
+    nand_sparse_page_t **link = &n->buckets[slot];
+    while (*link) {
+        if ((*link)->index == page) {
+            nand_sparse_page_t *old = *link;
+            *link = old->next;
+            free(old);
+            n->allocated_pages--;
+            return;
+        }
+        link = &(*link)->next;
+    }
+}
+
+static bool is_all_erased(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) if (p[i] != 0xffu) return false;
+    return true;
+}
+
+bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
+                      uint32_t spare_size, uint32_t pages_per_block,
+                      uint32_t block_count) {
+    if (!n) return false;
+    memset(n, 0, sizeof *n);
+    if (!page_size || !pages_per_block || !block_count) return false;
+    uint64_t pages = (uint64_t)pages_per_block * block_count;
+    uint64_t page_bytes = (uint64_t)page_size + spare_size;
+    if (pages > UINT32_MAX ||
+        (page_bytes && pages > UINT64_MAX / page_bytes)) return false;
+    uint64_t bytes = pages * page_bytes;
+    if (bytes > SIZE_MAX) return false;
+
+    n->bad = calloc(block_count, 1u);
+    n->buckets = calloc(256u, sizeof *n->buckets);
+    if (!n->bad || !n->buckets) {
+        nand_sparse_free(n);
+        return false;
+    }
+    n->page_size = page_size;
+    n->spare_size = spare_size;
+    n->pages_per_block = pages_per_block;
+    n->block_count = block_count;
+    n->total_pages = (uint32_t)pages;
+    n->bucket_count = 256u;
+    return true;
+}
+
+void nand_sparse_free(nand_sparse_t *n) {
+    if (!n) return;
+    if (n->buckets) {
+        for (size_t i = 0; i < n->bucket_count; i++) {
+            nand_sparse_page_t *p = n->buckets[i];
+            while (p) {
+                nand_sparse_page_t *next = p->next;
+                free(p);
+                p = next;
+            }
+        }
+    }
+    free(n->buckets);
+    free(n->bad);
+    memset(n, 0, sizeof *n);
+}
+
+uint32_t nand_sparse_total_pages(const nand_sparse_t *n) {
+    return n ? n->total_pages : 0u;
+}
+
+size_t nand_sparse_allocated_pages(const nand_sparse_t *n) {
+    return n ? n->allocated_pages : 0u;
+}
+
+nand_status_t nand_sparse_read_page(const nand_sparse_t *n, uint32_t page,
+                                    uint8_t *data, uint8_t *spare) {
+    if (!n || !n->buckets || page >= n->total_pages) return NAND_ERR_RANGE;
+    nand_sparse_page_t *p = find_page(n, page);
+    if (data) {
+        if (p) memcpy(data, p->bytes, n->page_size);
+        else memset(data, 0xff, n->page_size);
+    }
+    if (spare && n->spare_size) {
+        if (p) memcpy(spare, p->bytes + n->page_size, n->spare_size);
+        else memset(spare, 0xff, n->spare_size);
+    }
+    return NAND_OK;
+}
+
+nand_status_t nand_sparse_program_page(nand_sparse_t *n, uint32_t page,
+                                       const uint8_t *data,
+                                       const uint8_t *spare) {
+    if (!n || !n->buckets || !n->bad || page >= n->total_pages)
+        return NAND_ERR_RANGE;
+    uint32_t block = page / n->pages_per_block;
+    if (n->bad[block]) return NAND_ERR_BAD_BLOCK;
+
+    nand_sparse_page_t *p = find_page(n, page);
+    const uint8_t *old_data = p ? p->bytes : NULL;
+    const uint8_t *old_spare = p ? p->bytes + n->page_size : NULL;
+    if (data) {
+        for (uint32_t i = 0; i < n->page_size; i++) {
+            uint8_t old = old_data ? old_data[i] : 0xffu;
+            if ((old & data[i]) != data[i]) return NAND_ERR_NOT_ERASED;
+        }
+    }
+    if (spare && n->spare_size) {
+        for (uint32_t i = 0; i < n->spare_size; i++) {
+            uint8_t old = old_spare ? old_spare[i] : 0xffu;
+            if ((old & spare[i]) != spare[i]) return NAND_ERR_NOT_ERASED;
+        }
+    }
+
+    bool needs_page = (data && !is_all_erased(data, n->page_size)) ||
+                      (spare && n->spare_size &&
+                       !is_all_erased(spare, n->spare_size));
+    if (!p && !needs_page) return NAND_OK;
+    if (!p) {
+        size_t bytes = (size_t)n->page_size + n->spare_size;
+        if (bytes > SIZE_MAX - sizeof *p) return NAND_ERR_NOMEM;
+        p = malloc(sizeof *p + bytes);
+        if (!p) return NAND_ERR_NOMEM;
+        p->index = page;
+        memset(p->bytes, 0xff, bytes);
+        size_t slot = hash_page(page, n->bucket_count - 1u);
+        p->next = n->buckets[slot];
+        n->buckets[slot] = p;
+        n->allocated_pages++;
+        maybe_grow(n);
+    }
+
+    if (data)
+        for (uint32_t i = 0; i < n->page_size; i++) p->bytes[i] &= data[i];
+    if (spare && n->spare_size)
+        for (uint32_t i = 0; i < n->spare_size; i++)
+            p->bytes[n->page_size + i] &= spare[i];
+
+    if (is_all_erased(p->bytes, (size_t)n->page_size + n->spare_size))
+        unlink_page(n, page);
+    return NAND_OK;
+}
+
+nand_status_t nand_sparse_erase_block(nand_sparse_t *n, uint32_t block) {
+    if (!n || !n->buckets || !n->bad || block >= n->block_count)
+        return NAND_ERR_RANGE;
+    if (n->bad[block]) return NAND_ERR_BAD_BLOCK;
+    uint32_t first = block * n->pages_per_block;
+    uint32_t end = first + n->pages_per_block;
+    for (size_t i = 0; i < n->bucket_count; i++) {
+        nand_sparse_page_t **link = &n->buckets[i];
+        while (*link) {
+            nand_sparse_page_t *p = *link;
+            if (p->index >= first && p->index < end) {
+                *link = p->next;
+                free(p);
+                n->allocated_pages--;
+            } else {
+                link = &p->next;
+            }
+        }
+    }
+    return NAND_OK;
+}
+
+void nand_sparse_mark_bad(nand_sparse_t *n, uint32_t block) {
+    if (n && n->bad && block < n->block_count) n->bad[block] = 1u;
+}
+
+bool nand_sparse_is_bad(const nand_sparse_t *n, uint32_t block) {
+    return n && n->bad && block < n->block_count && n->bad[block] != 0u;
+}
