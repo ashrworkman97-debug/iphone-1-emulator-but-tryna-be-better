@@ -395,7 +395,7 @@ storage_status_t storage_load_sparse_nand(nand_sparse_t *n,
 
     uint64_t hash = STORAGE_FNV64_OFFSET;
     uint32_t previous_index = 0u;
-    for (uint32_t i = 0u; i < header[6] && status == STORAGE_OK; i++) {
+    for (uint32_t i = 0u; status == STORAGE_OK && i < header[6]; i++) {
         uint32_t index = 0u;
         if (!sparse_read_u32(f, &index, &hash) ||
             !sparse_read_hashed(f, page, page_bytes, &hash)) {
@@ -419,7 +419,7 @@ storage_status_t storage_load_sparse_nand(nand_sparse_t *n,
     }
 
     uint32_t previous_bad = 0u;
-    for (uint32_t i = 0u; i < header[7] && status == STORAGE_OK; i++) {
+    for (uint32_t i = 0u; status == STORAGE_OK && i < header[7]; i++) {
         uint32_t block = 0u;
         if (!sparse_read_u32(f, &block, &hash)) {
             status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
