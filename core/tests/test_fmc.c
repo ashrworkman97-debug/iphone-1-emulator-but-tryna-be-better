@@ -349,6 +349,185 @@ static void test_page_read_uses_machine_dma_fifo(void) {
     s5l8900_free(&m);
 }
 
+static void test_program_and_erase_through_dma(void) {
+    s5l8900_t m;
+    if (!s5l8900_init_soc(&m, 0x08000000u, 16u << 20)) {
+        CHECK(false, "could not initialize machine for NAND write test");
+        return;
+    }
+
+    const uint32_t fmc = S5L8900_FMC_BASE;
+    const uint32_t dmac = S5L8900_DMAC0_BASE;
+    const uint32_t source = 0x08020000u;
+    const uint32_t page = 91u;
+    uint8_t data[NAND_DEFAULT_PAGE_SIZE], spare[NAND_DEFAULT_SPARE_SIZE];
+    uint8_t back[NAND_DEFAULT_PAGE_SIZE], spare_back[NAND_DEFAULT_SPARE_SIZE];
+    for (unsigned i = 0; i < sizeof data; i++)
+        data[i] = (uint8_t)(0xf0u ^ (i * 3u));
+    for (unsigned i = 0; i < sizeof spare; i++)
+        spare[i] = (uint8_t)(0xe0u ^ i);
+    memcpy(m.ram + (source - m.ram_base), data, sizeof data);
+    memcpy(m.ram + (source - m.ram_base) + sizeof data, spare, sizeof spare);
+
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_RESET);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_RESET);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_RESET);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS, 0xff0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0);
+
+    /* PAGE PROGRAM + five address cycles. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_PROGRAM);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page << 16);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
+           S5L_FMC_STATUS_ADDR_DONE) != 0u,
+          "program page address phase did not complete");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+
+    const uint32_t m2p_cfg = 0x00000800u | 0x00008000u | 1u;
+    const uint32_t m2p_ctrl = (2u << 18) | (2u << 21) |
+                              0x04000000u | 0x80000000u;
+    m.bus.write32(m.bus.ctx, dmac + 0x030u, 1u);
+
+    /* The main-area write is intentionally checkpointed half-complete. One
+     * FIFO word arrives, then the save/restore must retain that buffered word,
+     * the remaining DMA count, and the NAND page destination. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_PAGE_SIZE - 1u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_WRITE_DATA);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO,
+                  (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+                  ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24));
+    CHECK(m.fmc.fifo_pos == 4u, "first manual write word did not enter FMC FIFO");
+
+    uint8_t *saved = NULL;
+    size_t saved_len = 0;
+    snapshot_status_t st = snapshot_save_mem(&m, &saved, &saved_len);
+    CHECK(st == SNAP_OK && saved && saved_len != 0u,
+          "mid-program FMC write-buffer snapshot could not be saved");
+    if (st == SNAP_OK && saved) {
+        m.fmc.write_buffer[0] = 0u;
+        m.fmc.fifo_pos = 0u;
+        CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
+              "mid-program FMC write-buffer snapshot did not restore");
+        CHECK(m.fmc.fifo_pos == 4u && m.fmc.write_buffer[0] == data[0] &&
+              m.fmc.write_buffer[3] == data[3],
+              "snapshot did not preserve the partially filled NAND write buffer");
+    }
+    free(saved);
+
+    /* DMA remaining 2,044 main bytes from source+4 into the fixed FMC FIFO. */
+    m.bus.write32(m.bus.ctx, dmac + 0x100u, source + 4u);
+    m.bus.write32(m.bus.ctx, dmac + 0x104u, fmc + S5L_FMC_REG_FIFO);
+    m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
+    m.bus.write32(m.bus.ctx, dmac + 0x10cu,
+                  m2p_ctrl | ((NAND_DEFAULT_PAGE_SIZE - 4u) / 4u));
+    m.bus.write32(m.bus.ctx, dmac + 0x110u, m2p_cfg);
+    CHECK(s5l_pl080_run(&m.dmac[0], &m.bus, NULL, NULL),
+          "PL080 did not finish the NAND main-area write");
+    CHECK(m.fmc.fifo_pos == NAND_DEFAULT_PAGE_SIZE,
+          "main-area DMA did not fill exactly 2,048 bytes");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_WRITE_FIFO);
+    m.bus.write32(m.bus.ctx, dmac + 0x008u, 1u);
+
+    /* The OOB write is a second, separate 64-byte transfer. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_SPARE_SIZE - 1u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_WRITE_DATA);
+    m.bus.write32(m.bus.ctx, dmac + 0x100u,
+                  source + NAND_DEFAULT_PAGE_SIZE);
+    m.bus.write32(m.bus.ctx, dmac + 0x104u, fmc + S5L_FMC_REG_FIFO);
+    m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
+    m.bus.write32(m.bus.ctx, dmac + 0x10cu,
+                  m2p_ctrl | (NAND_DEFAULT_SPARE_SIZE / 4u));
+    m.bus.write32(m.bus.ctx, dmac + 0x110u, m2p_cfg);
+    CHECK(s5l_pl080_run(&m.dmac[0], &m.bus, NULL, NULL),
+          "PL080 did not finish the NAND OOB write");
+    CHECK(m.fmc.fifo_pos == NAND_DEFAULT_SPARE_SIZE,
+          "OOB DMA did not fill exactly 64 bytes");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_WRITE_FIFO);
+    m.bus.write32(m.bus.ctx, dmac + 0x008u, 1u);
+    CHECK(m.fmc.page_cursor ==
+          NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
+          "FMC write cursor did not reach the end of main plus OOB");
+
+    /* Program-confirm is the only point where raw NAND is changed. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_PROGRAM_CONFIRM);
+    CHECK(nand_sparse_read_page(m.nand, page, back, spare_back) == NAND_OK,
+          "could not read back the programmed NAND page");
+    CHECK(memcmp(back, data, sizeof data) == 0,
+          "program-confirm did not commit the DMA main-area bytes");
+    CHECK(memcmp(spare_back, spare, sizeof spare) == 0,
+          "program-confirm did not commit the DMA OOB bytes");
+
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_STATUS);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
+          S5L_FMC_READY_STATUS,
+          "successful NAND program did not report ready status");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+
+    /* Block erase is a separate row-address transaction and erases the whole
+     * NAND block containing the page, reclaiming its sparse page allocation. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_BLOCK_ERASE);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
+           S5L_FMC_STATUS_ADDR_DONE) != 0u,
+          "block-erase address phase did not complete");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_ERASE_CONFIRM);
+    CHECK(nand_sparse_allocated_pages(m.nand) == 0u,
+          "erase-confirm did not reclaim the programmed sparse page");
+    CHECK(nand_sparse_read_page(m.nand, page, back, spare_back) == NAND_OK,
+          "read after NAND block erase failed");
+    bool erased = true;
+    for (unsigned i = 0; i < sizeof back; i++)
+        if (back[i] != 0xffu) erased = false;
+    for (unsigned i = 0; i < sizeof spare_back; i++)
+        if (spare_back[i] != 0xffu) erased = false;
+    CHECK(erased, "block erase did not restore main plus OOB to all ones");
+
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_STATUS);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
+          S5L_FMC_READY_STATUS,
+          "successful block erase did not report ready status");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+
+    CHECK(m.fmc.rejected == 0u,
+          "valid NAND program/erase transaction was rejected");
+    s5l8900_free(&m);
+}
+
 static void test_machine_mmio_and_snapshot(void) {
     s5l8900_t m;
     if (!s5l8900_init_soc(&m, 0x08000000u, 16u << 20)) {
@@ -422,6 +601,7 @@ int main(void) {
     test_page_and_oob_fifo_reads();
     test_bank_one_maps_to_second_half();
     test_page_read_uses_machine_dma_fifo();
+    test_program_and_erase_through_dma();
     test_machine_mmio_and_snapshot();
     printf("FMC + NAND: %u passed, %u failed\n", passed, failed);
     return failed ? 1 : 0;
