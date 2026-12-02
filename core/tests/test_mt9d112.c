@@ -87,8 +87,13 @@ static void gpio_fsel(s5l8900_t *machine, unsigned group, unsigned bit,
 }
 
 static void camera_power_up(s5l8900_t *machine) {
+    /* The iPhone device tree assigns power-domain 3 to camin@1700000.
+     * ONCTRL uses write-one-to-clear to ungate that domain. */
+    machine->bus.write32(machine->bus.ctx,
+                         S5L8900_POWER_BASE + POWER_ONCTRL,
+                         MT9D112_POWER_MASK);
     /* OpeniBoot's original S5L8900 camera_setup() sequence:
-     * MCLK alternate function, power on, standby asserted, reset asserted,
+     * MCLK alternate function, sensor GPIO power on, standby asserted, reset asserted,
      * then release standby/reset. The original bootloader waits 1 ms at each
      * transition; the guest owns those delays, so this register-level test
      * exercises the same pin order without sleeping the host. */
@@ -124,8 +129,9 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
           "sensor address=%02x", machine.i2c[1].slaves[0].addr);
     CHECK(machine.i2c[1].slaves[0].ctx == machine.camera_sensor,
           "I2C callback does not point at this machine's sensor");
-    CHECK(!s5l_mt9d112_ready(machine.camera_sensor),
-          "sensor was ready before camera power-up");
+    CHECK(!machine.camera_sensor->domain_on &&
+          !s5l_mt9d112_ready(machine.camera_sensor),
+          "camera domain or sensor was on before camera power-up");
     begin_transaction(&machine.i2c[1], MT9D112_I2C_ADDR, false);
     CHECK(machine.i2c[1].nak, "unpowered camera sensor ACKed its address");
     machine.bus.write32(machine.bus.ctx, S5L8900_I2C1_BASE + I2C_STAT,
@@ -135,6 +141,9 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
     camera_power_up(&machine);
     CHECK(s5l_mt9d112_ready(machine.camera_sensor),
           "OpeniBoot GPIO/MCLK sequence did not power up sensor");
+    CHECK(machine.camera_sensor->domain_on &&
+          machine.camera_sensor->domain_changes == 1u,
+          "camera power domain 3 did not ungate");
     CHECK(machine.camera_sensor->power_edges == 1u &&
           machine.camera_sensor->standby_edges == 2u &&
           machine.camera_sensor->reset_edges == 1u &&
@@ -152,6 +161,14 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
           "parallel port enabled at sensor reset");
     CHECK(!s5l_mt9d112_streaming(machine.camera_sensor),
           "sensor streaming at reset");
+    machine.bus.write32(machine.bus.ctx,
+                        S5L8900_POWER_BASE + POWER_OFFCTRL,
+                        MT9D112_POWER_MASK);
+    CHECK(!s5l_mt9d112_ready(machine.camera_sensor),
+          "camera stayed ready after power-domain 3 was gated");
+    begin_transaction(&machine.i2c[1], MT9D112_I2C_ADDR, false);
+    CHECK(machine.i2c[1].nak,
+          "sensor ACKed I2C after its SoC power domain was gated");
 
     s5l8900_free(&machine);
 }
@@ -230,6 +247,8 @@ static void test_sensor_configuration_survives_snapshot(void) {
     CHECK(dst.camera_sensor->regs[0x4000u >> 1] == 0xa55au,
           "sensor register did not restore");
     CHECK(s5l_mt9d112_ready(dst.camera_sensor) &&
+          dst.camera_sensor->domain_on &&
+          dst.camera_sensor->domain_changes == 1u &&
           dst.camera_sensor->power_edges == 1u &&
           dst.camera_sensor->standby_edges == 2u &&
           dst.camera_sensor->reset_edges == 1u &&
