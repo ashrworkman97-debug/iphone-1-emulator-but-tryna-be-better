@@ -1343,14 +1343,28 @@ static void snap_geom(sn_io_t *io, s5l8900_t *m) {
     uint32_t nor_size = m->nor.size, stub_count = m->stub_count;
     uint32_t nor_base = m->nor_base;
     uint32_t page = SNAP_PAGE;
+    uint32_t nand_page_size = m->nand ? m->nand->page_size : 0u;
+    uint32_t nand_spare_size = m->nand ? m->nand->spare_size : 0u;
+    uint32_t nand_pages_per_block =
+        m->nand ? m->nand->pages_per_block : 0u;
+    uint32_t nand_block_count = m->nand ? m->nand->block_count : 0u;
+    uint64_t nand_fingerprint = nand_sparse_fingerprint(m->nand);
     F32(ram_base); F32(ram_size); F32(nor_size); F32(stub_count); F32(page);
     F32(nor_base);
+    F32(nand_page_size); F32(nand_spare_size);
+    F32(nand_pages_per_block); F32(nand_block_count);
+    F64(nand_fingerprint);
 
     if (sn_reading(io)) {
         if (io->err != SNAP_OK) return;
         if (ram_base != m->ram_base || ram_size != m->ram_size ||
             nor_size != m->nor.size || stub_count != m->stub_count ||
-            nor_base != m->nor_base || page != SNAP_PAGE) {
+            nor_base != m->nor_base || page != SNAP_PAGE ||
+            nand_page_size != m->nand->page_size ||
+            nand_spare_size != m->nand->spare_size ||
+            nand_pages_per_block != m->nand->pages_per_block ||
+            nand_block_count != m->nand->block_count ||
+            nand_fingerprint != nand_sparse_fingerprint(m->nand)) {
             io->err = SNAP_ERR_GEOMETRY;
             return;
         }
