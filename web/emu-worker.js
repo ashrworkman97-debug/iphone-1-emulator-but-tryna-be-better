@@ -285,7 +285,7 @@ onmessage = async ({data:message}) => {
           schedule();
           captureMs = performance.now() - began;
           // The machine's complete state is already frozen in owned memory.
-          // Finalize the unchanged v39 checksum and transfer copy in bounded
+          // Finalize the v45 checkpoint and paired NAND copy in bounded
           // turns, interleaved with CPU, input, and frame work.
           for (;;) {
             await yieldCapture();
