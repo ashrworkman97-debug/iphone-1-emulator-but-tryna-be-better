@@ -171,6 +171,19 @@ size_t nand_sparse_allocated_pages(const nand_sparse_t *n) {
     return n ? n->allocated_pages : 0u;
 }
 
+size_t nand_sparse_page_indices(const nand_sparse_t *n, uint32_t *out,
+                                size_t capacity) {
+    if (!n || !n->buckets) return 0u;
+    size_t count = 0u;
+    for (size_t i = 0u; i < n->bucket_count; i++) {
+        for (const nand_sparse_page_t *p = n->buckets[i]; p; p = p->next) {
+            if (out && count < capacity) out[count] = p->index;
+            count++;
+        }
+    }
+    return count;
+}
+
 uint64_t nand_sparse_fingerprint(const nand_sparse_t *n) {
     return n ? n->fingerprint : 0u;
 }
