@@ -87,6 +87,13 @@ static void gpio_fsel(s5l8900_t *machine, unsigned group, unsigned bit,
 }
 
 static void camera_power_up(s5l8900_t *machine) {
+    /* /arm-io/camin lists four clock gates. OpeniBoot's clock_gate_switch()
+     * selects CL2_GATES for these IDs, with a cleared bit meaning ON. */
+    uint32_t gates = machine->bus.read32(machine->bus.ctx,
+                         S5L8900_CLOCK_BASE + S5L8900_CLOCK_CL2_GATES);
+    machine->bus.write32(machine->bus.ctx,
+                         S5L8900_CLOCK_BASE + S5L8900_CLOCK_CL2_GATES,
+                         gates & ~MT9D112_CLOCK_GATE_MASK);
     /* The iPhone device tree assigns power-domain 3 to camin@1700000.
      * ONCTRL uses write-one-to-clear to ungate that domain. */
     machine->bus.write32(machine->bus.ctx,
@@ -130,8 +137,9 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
     CHECK(machine.i2c[1].slaves[0].ctx == machine.camera_sensor,
           "I2C callback does not point at this machine's sensor");
     CHECK(!machine.camera_sensor->domain_on &&
+          !machine.camera_sensor->clock_gates_on &&
           !s5l_mt9d112_ready(machine.camera_sensor),
-          "camera domain or sensor was on before camera power-up");
+          "camera domain, clocks, or sensor were on before camera power-up");
     begin_transaction(&machine.i2c[1], MT9D112_I2C_ADDR, false);
     CHECK(machine.i2c[1].nak, "unpowered camera sensor ACKed its address");
     machine.bus.write32(machine.bus.ctx, S5L8900_I2C1_BASE + I2C_STAT,
@@ -142,8 +150,9 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
     CHECK(s5l_mt9d112_ready(machine.camera_sensor),
           "OpeniBoot GPIO/MCLK sequence did not power up sensor");
     CHECK(machine.camera_sensor->domain_on &&
-          machine.camera_sensor->domain_changes == 1u,
-          "camera power domain 3 did not ungate");
+          machine.camera_sensor->domain_changes == 1u &&
+          machine.camera_sensor->clock_gates_on,
+          "camera power domain 3 or four clock gates did not enable");
     CHECK(machine.camera_sensor->power_edges == 1u &&
           machine.camera_sensor->standby_edges == 2u &&
           machine.camera_sensor->reset_edges == 1u &&
@@ -166,9 +175,20 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
                         MT9D112_POWER_MASK);
     CHECK(!s5l_mt9d112_ready(machine.camera_sensor),
           "camera stayed ready after power-domain 3 was gated");
+    machine.bus.write32(machine.bus.ctx,
+                        S5L8900_POWER_BASE + POWER_ONCTRL,
+                        MT9D112_POWER_MASK);
+    uint32_t gates = machine.bus.read32(machine.bus.ctx,
+                        S5L8900_CLOCK_BASE + S5L8900_CLOCK_CL2_GATES);
+    machine.bus.write32(machine.bus.ctx,
+                        S5L8900_CLOCK_BASE + S5L8900_CLOCK_CL2_GATES,
+                        gates | (1u << 0x15u));
+    CHECK(!machine.camera_sensor->clock_gates_on &&
+          !s5l_mt9d112_ready(machine.camera_sensor),
+          "camera stayed ready with the MCLK gate disabled");
     begin_transaction(&machine.i2c[1], MT9D112_I2C_ADDR, false);
     CHECK(machine.i2c[1].nak,
-          "sensor ACKed I2C after its SoC power domain was gated");
+          "sensor ACKed I2C after one required camera clock gate was disabled");
 
     s5l8900_free(&machine);
 }
@@ -248,6 +268,7 @@ static void test_sensor_configuration_survives_snapshot(void) {
           "sensor register did not restore");
     CHECK(s5l_mt9d112_ready(dst.camera_sensor) &&
           dst.camera_sensor->domain_on &&
+          dst.camera_sensor->clock_gates_on &&
           dst.camera_sensor->domain_changes == 1u &&
           dst.camera_sensor->power_edges == 1u &&
           dst.camera_sensor->standby_edges == 2u &&
@@ -257,6 +278,12 @@ static void test_sensor_configuration_survives_snapshot(void) {
     CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
           dst.i2c[1].slaves[0].ctx != src.camera_sensor,
           "snapshot copied source camera callback pointer");
+    CHECK(dst.clock.regs[S5L8900_CLOCK_CL2_GATES >> 2] ==
+          src.clock.regs[S5L8900_CLOCK_CL2_GATES >> 2],
+          "snapshot did not restore CL2 clock-gate register");
+    CHECK(dst.clock.regs[S5L8900_CLOCK_CL3_GATES >> 2] ==
+          src.clock.regs[S5L8900_CLOCK_CL3_GATES >> 2],
+          "snapshot did not restore CL3 clock-gate register");
     free(snapshot);
     s5l8900_free(&src);
     s5l8900_free(&dst);
