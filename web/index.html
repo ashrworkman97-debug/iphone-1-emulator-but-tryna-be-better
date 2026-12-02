@@ -113,7 +113,7 @@
           <button id="camera-connect" class="text-button" type="button" disabled>Connect webcam</button>
           <button id="camera-disconnect" class="text-button" type="button" disabled>Disconnect</button>
         </div>
-        <p class="camera-note">The browser sends 320 × 240 camera frames into a host-side buffer. The MT9D112 sensor, its I²C control bus, power domain, and clock/GPIO prerequisites are modeled. The S5L8900 CIF pixel-capture engine and Camera Roll path are not connected yet, so the original Camera app does not receive this feed.</p>
+        <p class="camera-note">The browser sends 320 × 240 frames into the emulated MT9D112 sensor model. Its I²C controls, power domain, and clock/GPIO prerequisites are modeled. The sensor waits for iPhone OS to enable parallel streaming; the S5L8900 CIF receiver, DMA path, and Camera Roll are not connected yet, so the original Camera app still cannot display or save these frames.</p>
       </section>
       <section id="storage-panel" class="storage-panel" aria-labelledby="storage-title" hidden>
         <header class="storage-header">
