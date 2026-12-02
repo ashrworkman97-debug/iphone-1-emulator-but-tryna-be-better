@@ -289,11 +289,91 @@ static void test_sensor_configuration_survives_snapshot(void) {
     s5l8900_free(&dst);
 }
 
+static void test_host_webcam_frame_is_owned_by_the_sensor(void) {
+    s5l8900_t machine;
+    memset(&machine, 0, sizeof machine);
+    if (!setup_m68(&machine) || !machine.camera_sensor) {
+        CHECK(false, "could not initialize M68 camera sensor");
+        s5l8900_free(&machine);
+        return;
+    }
+
+    uint8_t *frame = malloc(MT9D112_HOST_FRAME_BYTES);
+    if (!frame) {
+        CHECK(false, "could not allocate test frame");
+        s5l8900_free(&machine);
+        return;
+    }
+    for (unsigned i = 0; i < MT9D112_HOST_FRAME_BYTES; i++)
+        frame[i] = (uint8_t)((i * 29u + 17u) & 0xffu);
+
+    s5l_mt9d112_t *sensor = machine.camera_sensor;
+    CHECK(s5l_mt9d112_host_frame(sensor) == NULL,
+          "sensor unexpectedly has a webcam frame at reset");
+    CHECK(s5l_mt9d112_host_frame_sequence(sensor) == 0u,
+          "sensor frame sequence did not reset to zero");
+    CHECK(!s5l_mt9d112_output_active(sensor),
+          "sensor output active before power-up and stream setup");
+
+    CHECK(s5l_mt9d112_set_host_frame(sensor, frame,
+              MT9D112_HOST_FRAME_WIDTH, MT9D112_HOST_FRAME_HEIGHT),
+          "sensor refused a valid 320x240 host frame");
+    const uint8_t *stored = s5l_mt9d112_host_frame(sensor);
+    CHECK(stored != NULL && stored != frame,
+          "sensor did not retain its own copy of the host frame");
+    CHECK(stored && memcmp(stored, frame, MT9D112_HOST_FRAME_BYTES) == 0,
+          "sensor's retained frame differs from the webcam frame");
+    CHECK(s5l_mt9d112_host_frame_sequence(sensor) == 1u,
+          "first host frame sequence was not one");
+    CHECK(!s5l_mt9d112_output_active(sensor),
+          "host frame alone incorrectly enabled a powered-off sensor");
+
+    CHECK(!s5l_mt9d112_set_host_frame(sensor, frame,
+              MT9D112_HOST_FRAME_WIDTH - 1u, MT9D112_HOST_FRAME_HEIGHT),
+          "sensor accepted a frame with incorrect width");
+    CHECK(!s5l_mt9d112_set_host_frame(sensor, NULL,
+              MT9D112_HOST_FRAME_WIDTH, MT9D112_HOST_FRAME_HEIGHT),
+          "sensor accepted a null frame");
+    CHECK(s5l_mt9d112_host_frame_sequence(sensor) == 1u,
+          "rejected frames changed the sequence");
+
+    camera_power_up(&machine);
+    write_word(&machine.i2c[1], MT9D112_REG_RESET_CONTROL,
+               MT9D112_RESET_DEFAULT | MT9D112_PARALLEL_ENABLE |
+               MT9D112_STREAM_ENABLE);
+    CHECK(s5l_mt9d112_output_active(sensor),
+          "powered sensor with parallel stream enabled did not expose its frame");
+
+    for (unsigned i = 0; i < MT9D112_HOST_FRAME_BYTES; i++)
+        frame[i] = (uint8_t)((i * 7u + 91u) & 0xffu);
+    CHECK(s5l_mt9d112_set_host_frame(sensor, frame,
+              MT9D112_HOST_FRAME_WIDTH, MT9D112_HOST_FRAME_HEIGHT),
+          "sensor refused the next webcam frame");
+    stored = s5l_mt9d112_host_frame(sensor);
+    CHECK(stored && memcmp(stored, frame, MT9D112_HOST_FRAME_BYTES) == 0,
+          "sensor did not replace the previous image with the latest frame");
+    CHECK(s5l_mt9d112_host_frame_sequence(sensor) == 2u,
+          "second host frame sequence was not two");
+    CHECK(s5l_mt9d112_output_active(sensor),
+          "new webcam frame stopped an otherwise active sensor stream");
+
+    s5l_mt9d112_clear_host_frame(sensor);
+    CHECK(s5l_mt9d112_host_frame(sensor) == NULL,
+          "clearing webcam permission left a frame exposed");
+    CHECK(!s5l_mt9d112_output_active(sensor),
+          "sensor output remained active after host frame was cleared");
+    CHECK(s5l_mt9d112_host_frame_sequence(sensor) == 2u,
+          "clearing host input altered the frame sequence");
+    free(frame);
+    s5l8900_free(&machine);
+}
+
 int main(void) {
     printf("MT9D112 I2C camera sensor tests\n");
     test_real_sensor_is_attached_on_i2c1();
     test_register_words_auto_increment_and_controls();
     test_sensor_configuration_survives_snapshot();
+    test_host_webcam_frame_is_owned_by_the_sensor();
     printf("  %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }
