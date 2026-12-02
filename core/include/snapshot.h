@@ -199,7 +199,8 @@
 /* v45 records the NAND READ command needed to leave status after program/erase. */
 /* v46 appends the MT9D112 sensor register bank and in-flight I2C transfer state. */
 /* v47 saves the MT9D112's power, standby, reset and MCLK pin state. */
-#define SNAPSHOT_VERSION   47u
+/* v48 saves the sensor's S5L8900 power-domain 3 state. */
+#define SNAPSHOT_VERSION   48u
 
 typedef enum {
     SNAP_OK = 0,
