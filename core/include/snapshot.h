@@ -189,10 +189,10 @@
  *      only thing in this machine that can distinguish "the guest never
  *      programmed a transfer" from "it programmed one and this model refused
  *      it", and refused_flow/width/chain/softreq/endian name which refusal. */
-/* v40 appends the M68 FMC register/command/FIFO state to MACH. A snapshot can
- * resume between address completion and the READ ID FIFO read, so the phase
- * and FIFO position are real guest-visible state rather than derivable data. */
-#define SNAPSHOT_VERSION   40u
+/* v40 appends the initial M68 FMC register/READ-ID state to MACH. */
+/* v41 extends FMC snapshots with NAND page address, data/OOB FIFO progress,
+ * and two-bank selection state so a guest can resume inside a page transfer. */
+#define SNAPSHOT_VERSION   41u
 
 typedef enum {
     SNAP_OK = 0,
