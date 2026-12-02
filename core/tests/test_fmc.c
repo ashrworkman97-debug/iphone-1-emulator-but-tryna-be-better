@@ -75,6 +75,54 @@ static void test_two_bank_reset_and_read_id(void) {
     nand_sparse_free(&nand);
 }
 
+static void test_data_count_overflow_fails_closed(void) {
+    nand_sparse_t nand;
+    CHECK(make_nand(&nand), "could not allocate NAND for overflow test");
+
+    s5l_fmc_t read = {0};
+    prepare_bank(&read, &nand);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_ADDRESS, 0u);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_DATA_COUNT, 0xffffffffu);
+    s5l_fmc_write(&read, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    CHECK((read.status & S5L_FMC_STATUS_DATA_READY) == 0u,
+          "overflowing READ count must not arm the FIFO");
+    CHECK(read.rejected != 0u, "overflowing READ count must be rejected");
+
+    s5l_fmc_t write = {0};
+    prepare_bank(&write, &nand);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_STATUS, 0xff0u);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_CONFIG, S5L_FMC_CONFIG_BANK0);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_PROGRAM);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_ADDR_COUNT, 4u);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_ADDRESS, 0u);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_ADDRESS1, 0u);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_DATA_COUNT, 0xffffffffu);
+    s5l_fmc_write(&write, &nand, S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_WRITE_DATA);
+    CHECK(write.phase == S5L_FMC_PHASE_PAGE_PROGRAM_ARMED &&
+          write.fifo_kind == S5L_FMC_FIFO_NONE,
+          "overflowing WRITE count must not arm the FIFO");
+    CHECK(write.rejected != 0u, "overflowing WRITE count must be rejected");
+
+    nand_sparse_free(&nand);
+}
+
 static void test_page_and_oob_fifo_reads(void) {
     nand_sparse_t nand;
     CHECK(make_nand(&nand), "could not allocate sparse NAND");
@@ -689,6 +737,7 @@ static void test_machine_mmio_and_snapshot(void) {
 int main(void) {
     test_controller_reset_self_clears_and_empty_device();
     test_two_bank_reset_and_read_id();
+    test_data_count_overflow_fails_closed();
     test_page_and_oob_fifo_reads();
     test_bank_one_maps_to_second_half();
     test_page_read_uses_machine_dma_fifo();
