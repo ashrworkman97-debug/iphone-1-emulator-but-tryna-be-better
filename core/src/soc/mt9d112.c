@@ -53,13 +53,20 @@ void s5l_mt9d112_reset(s5l_mt9d112_t *sensor) {
     sensor->bytes_written = 0u;
     sensor->bytes_read = 0u;
     sensor->ignored_writes = 0u;
+    s5l_mt9d112_clear_host_frame(sensor);
 }
 
 bool s5l_mt9d112_init(s5l_mt9d112_t *sensor) {
     if (!sensor) return false;
     memset(sensor, 0, sizeof *sensor);
     sensor->regs = calloc(MT9D112_REGISTER_WORDS, sizeof sensor->regs[0]);
-    if (!sensor->regs) return false;
+    sensor->host_frame = calloc(MT9D112_HOST_FRAME_BYTES, 1u);
+    if (!sensor->regs || !sensor->host_frame) {
+        free(sensor->regs);
+        free(sensor->host_frame);
+        memset(sensor, 0, sizeof *sensor);
+        return false;
+    }
     s5l_mt9d112_reset(sensor);
     return true;
 }
@@ -67,6 +74,7 @@ bool s5l_mt9d112_init(s5l_mt9d112_t *sensor) {
 void s5l_mt9d112_free(s5l_mt9d112_t *sensor) {
     if (!sensor) return;
     free(sensor->regs);
+    free(sensor->host_frame);
     memset(sensor, 0, sizeof *sensor);
 }
 
@@ -170,6 +178,47 @@ bool s5l_mt9d112_ready(const s5l_mt9d112_t *sensor) {
            sensor->clock_gates_on && sensor->power_on &&
            !sensor->standby && sensor->reset_released &&
            sensor->clock_enabled;
+}
+
+bool s5l_mt9d112_output_active(const s5l_mt9d112_t *sensor) {
+    return s5l_mt9d112_ready(sensor) &&
+           s5l_mt9d112_parallel_enabled(sensor) &&
+           s5l_mt9d112_streaming(sensor) &&
+           sensor->host_frame_ready && sensor->host_frame != NULL;
+}
+
+
+/* The browser camera is the external optical source for this emulated sensor.
+ * Keep only the newest frame, as a live sensor does; the CIF receiver will
+ * consume it on its own pixel/DMA schedule once that guest-visible block is
+ * implemented. The host frame is deliberately not part of snapshots. */
+bool s5l_mt9d112_set_host_frame(s5l_mt9d112_t *sensor,
+                                 const uint8_t *rgba,
+                                 unsigned width, unsigned height) {
+    if (!sensor || !sensor->regs || !sensor->host_frame || !rgba ||
+        width != MT9D112_HOST_FRAME_WIDTH ||
+        height != MT9D112_HOST_FRAME_HEIGHT)
+        return false;
+    memcpy(sensor->host_frame, rgba, MT9D112_HOST_FRAME_BYTES);
+    sensor->host_frame_ready = true;
+    if (sensor->host_frame_sequence != UINT64_MAX)
+        sensor->host_frame_sequence++;
+    return true;
+}
+
+void s5l_mt9d112_clear_host_frame(s5l_mt9d112_t *sensor) {
+    if (!sensor || !sensor->host_frame) return;
+    memset(sensor->host_frame, 0, MT9D112_HOST_FRAME_BYTES);
+    sensor->host_frame_ready = false;
+}
+
+const uint8_t *s5l_mt9d112_host_frame(const s5l_mt9d112_t *sensor) {
+    return sensor && sensor->host_frame && sensor->host_frame_ready
+               ? sensor->host_frame : NULL;
+}
+
+uint64_t s5l_mt9d112_host_frame_sequence(const s5l_mt9d112_t *sensor) {
+    return sensor ? sensor->host_frame_sequence : 0u;
 }
 
 void s5l_mt9d112_power_domain(s5l_mt9d112_t *sensor, bool enabled) {
