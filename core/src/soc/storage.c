@@ -679,9 +679,11 @@ storage_status_t storage_decode_sparse_nand(nand_sparse_t *n,
         nand_sparse_mark_bad(&loaded, block);
     }
 
-    uint64_t recorded_hash = memory_read_u64(bytes, &offset);
-    if (status == STORAGE_OK && (offset != length || hash != recorded_hash))
-        status = STORAGE_ERR_CHECKSUM;
+    if (status == STORAGE_OK) {
+        uint64_t recorded_hash = memory_read_u64(bytes, &offset);
+        if (offset != length || hash != recorded_hash)
+            status = STORAGE_ERR_CHECKSUM;
+    }
     if (status == STORAGE_OK &&
         nand_sparse_fingerprint(&loaded) != expected_fingerprint)
         status = STORAGE_ERR_CHECKSUM;
