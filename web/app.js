@@ -453,7 +453,9 @@ $('camera-connect').addEventListener('click', async () => {
   $('camera-connect').disabled = true;
   $('camera-status').textContent = 'Waiting for browser camera permission…';
   try {
-    await webcam.start();
+    const connection = webcam.start();
+    $('camera-disconnect').disabled = !webcam.busy;
+    await connection;
     if (webcam.active) track('webcam source connected');
   } catch (error) {
     $('camera-status').textContent = `Could not connect webcam: ${describeError(error)}`;
