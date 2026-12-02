@@ -418,6 +418,17 @@ static void test_program_and_erase_through_dma(void) {
     if (st == SNAP_OK && saved) {
         m.fmc.write_buffer[0] = 0u;
         m.fmc.fifo_pos = 0u;
+        m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                      S5L_FMC_COMMAND_PROGRAM_CONFIRM);
+        CHECK(nand_sparse_read_page(m.nand, page, back, spare_back) == NAND_OK,
+              "could not inspect media after premature program-confirm");
+        bool still_erased = true;
+        for (unsigned i = 0; i < sizeof back; i++)
+            if (back[i] != 0xffu) still_erased = false;
+        for (unsigned i = 0; i < sizeof spare_back; i++)
+            if (spare_back[i] != 0xffu) still_erased = false;
+        CHECK(still_erased,
+              "program-confirm must not commit an incomplete FMC write FIFO");
         CHECK(snapshot_load_mem(&m, saved, saved_len) == SNAP_OK,
               "mid-program FMC write-buffer snapshot did not restore");
         CHECK(m.fmc.fifo_pos == 4u && m.fmc.write_buffer[0] == data[0] &&
@@ -520,6 +531,31 @@ static void test_program_and_erase_through_dma(void) {
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS,
           "successful block erase did not report ready status");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_CLEAR_READ_FIFO);
+
+    /* A bad-block erase completes its command path but reports NAND FAIL in
+     * the status byte; it must not be mistaken for an FMC protocol rejection. */
+    nand_sparse_mark_bad(m.nand, page / NAND_DEFAULT_PAGES_PER_BLOCK);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_BLOCK_ERASE);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_ADDR_START);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_ADDR_DONE);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_ERASE_CONFIRM);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
+                  S5L_FMC_COMMAND_STATUS);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA_BASIC);
+    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
+          (S5L_FMC_READY_STATUS | 1u),
+          "bad-block erase did not report NAND FAIL status");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_CLEAR_READ_FIFO);
 
