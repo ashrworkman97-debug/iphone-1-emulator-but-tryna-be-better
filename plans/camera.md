@@ -41,10 +41,15 @@ the saved power state. I²C callback pointers remain destination-machine wiring.
 
 ## Host-to-WASM bridge
 
-The page transfers frames to the emulator worker. The worker copies each frame
-into the WebAssembly module through `emu_camera_set_frame()`. That API currently
-holds a transient 320 × 240 RGBA host frame; it is not yet wired into the SoC's
-pixel capture bus.
+The page transfers frames to the emulator worker. The worker calls
+`emu_camera_set_frame()`, which copies the newest 320 × 240 RGBA image into the
+host-frame input owned by `machine.camera_sensor` (the actual M68 MT9D112 model),
+not into a detached global buffer. `emu_camera_frame_data()` now exposes that
+sensor-owned frame for the future CIF receiver. The model only reports its
+parallel output active when the guest has powered and clocked the sensor and set
+both the documented parallel-enable and stream-enable bits in register `0x301A`.
+The host frame and sequence are transient device input and are intentionally not
+written into snapshots. Disconnect clears the sensor-owned image.
 
 ## Remaining guest-side work
 
@@ -56,8 +61,9 @@ the S5L8900 CAMIN pins.
 The remaining implementation is the AppleH1CamIn/S5L8900 CIF receiver, its
 guest-visible register map and DMA/frame-completion behavior, and the original
 camera driver's exact setup/stream sequence. The 1A543a CIF MMIO register and
-interrupt/DMA sequence have not been verified. A later Samsung FIMC register
-map is not treated as proof of equivalence.
+interrupt/DMA sequence have not been verified. Early iPhone reverse-engineering
+notes explicitly listed reversing AppleH1CameraInterface as unfinished work.
+A later Samsung FIMC register map is not treated as proof of equivalence.
 
 After the CIF path is understood, captured pixels must be exposed to the guest
 and written through the original Camera Roll path. The unmodified Camera app
