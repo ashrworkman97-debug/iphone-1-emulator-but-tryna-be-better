@@ -268,7 +268,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_COMMAND_RESET);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS, 0xff0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
-                  S5L_FMC_CONFIG_BANK0);
+                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
@@ -283,6 +283,8 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_STATUS_ADDR_DONE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ_START);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
+                  S5L_FMC_CONFIG_BANK0);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_STATUS);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
@@ -294,7 +296,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
                   S5L_FMC_CONTROL_CLEAR_READ_FIFO);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
-    /* The S5L DMA path sets FMCTRL0_ENABLEDMA for each data-out request. */
+    /* The S5L DMA path re-enables FMCTRL0_ENABLEDMA for data-out. */
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
                   S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
 
@@ -386,14 +388,14 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_RESET);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS, 0xff0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
-                  S5L_FMC_CONFIG_BANK0);
+                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
 
     /* PAGE PROGRAM + five address cycles. */
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_PROGRAM);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 4u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page << 16);
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0x5au);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_ADDR_START);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
@@ -401,8 +403,6 @@ static void test_program_and_erase_through_dma(void) {
           "program page address phase did not complete");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_ADDR_DONE);
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
-                  S5L_FMC_CONFIG_BANK0 | S5L_FMC_CONFIG_DMA_ENABLE);
 
     const uint32_t m2p_cfg = 0x00000800u | 0x00008000u | 1u;
     const uint32_t m2p_ctrl = (2u << 18) | (2u << 21) |
@@ -520,7 +520,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_BLOCK_ERASE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page);
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0x5au);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_ADDR_START);
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
@@ -563,7 +563,7 @@ static void test_program_and_erase_through_dma(void) {
                   S5L_FMC_COMMAND_BLOCK_ERASE);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDR_COUNT, 2u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS, page);
-    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_ADDRESS1, 0x5au);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_ADDR_START);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
