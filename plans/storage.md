@@ -105,18 +105,23 @@ That reference confirms the address packing, command sequence, ready bit
 (0x40), DMA FIFO use, and separate main/spare transfers for the S5L family; it
 is not a substitute for validating the exact iPhone1,1 1A543a driver.
 
-The PL080 engine can now drain the FMC FIFO into guest DRAM, and the native FMC
-test exercises both separate DMA transfers end-to-end through the machine bus.
-FMC page address, bank, FIFO, and transfer progress are included in snapshot
-version 41; the sparse NAND pointer and flash contents remain host-owned and
-are not copied into CPU/device checkpoints.
+The PL080 engine can drain the FMC FIFO into guest DRAM and feed main/OOB bytes
+from guest DRAM into the write FIFO. Program-confirm commits the staged page via
+the raw NAND one-way bit-programming rules; erase-confirm erases the containing
+block. The native FMC tests exercise separate main/OOB DMA transfers, mid-write
+snapshot restore, program-confirm readback, and block-erase readback.
+FMC page address, bank, read/write FIFO progress, and the in-flight 2,112-byte
+program buffer are included in snapshot version 43. The sparse NAND pointer
+and committed flash contents remain host-owned and are not copied into CPU/device
+checkpoints.
 
-This is a **raw read-path connection**, not a completed disk. It does not yet
-implement the 1A543a ECC engine, NAND program/erase transactions, persistent
-sparse NAND backing, Apple VFL/FTL initialization, block-device publication, or
-a mounted filesystem. A full CMake run and an unchanged iPhone OS boot that
-reaches and completes a page read are still required before calling this path
-guest-validated.
+This is a **raw NAND transaction path**, not a completed disk. It does not yet
+implement the 1A543a ECC engine, persistent sparse NAND backing, Apple VFL/FTL
+initialization, block-device publication, or a mounted filesystem. The command
+and transfer sequencing for page program and block erase follows the related
+S5L family protocol and still needs exact 1A543a validation. A full CMake run
+and an unchanged iPhone OS boot that exercises page read, program, and erase
+are still required before calling this path guest-validated.
 
 ## Implementation gates
 
