@@ -79,6 +79,25 @@ static bool setup_m68(s5l8900_t *machine) {
     return board && s5l_board_init(board, machine, 1u << 16);
 }
 
+static void gpio_fsel(s5l8900_t *machine, unsigned group, unsigned bit,
+                       unsigned function) {
+    uint32_t value = (group << 16) | (bit << 8) | function;
+    machine->bus.write32(machine->bus.ctx,
+                         S5L8900_GPIO_BASE + S5L_GPIO_FSEL, value);
+}
+
+static void camera_power_up(s5l8900_t *machine) {
+    /* OpeniBoot's original S5L8900 camera_setup() sequence:
+     * MCLK alternate function, power on, standby asserted, reset asserted,
+     * then release standby/reset. The two delays are each 1 ms on the device. */
+    gpio_fsel(machine, 10u, 0u, 0x02u);
+    gpio_fsel(machine, 6u, 5u, 0x0fu);
+    gpio_fsel(machine, 10u, 1u, 0x0fu);
+    gpio_fsel(machine, 10u, 2u, 0x0eu);
+    gpio_fsel(machine, 10u, 1u, 0x0eu);
+    gpio_fsel(machine, 10u, 2u, 0x0fu);
+}
+
 static void test_real_sensor_is_attached_on_i2c1(void) {
     s5l8900_t machine;
     memset(&machine, 0, sizeof machine);
@@ -97,8 +116,28 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
           "sensor address=%02x", machine.i2c[1].slaves[0].addr);
     CHECK(machine.i2c[1].slaves[0].ctx == machine.camera_sensor,
           "I2C callback does not point at this machine's sensor");
+    CHECK(!s5l_mt9d112_ready(machine.camera_sensor),
+          "sensor was ready before camera power-up");
+    begin_transaction(&machine.i2c[1], MT9D112_I2C_ADDR, false);
+    CHECK(machine.i2c[1].nak, "unpowered camera sensor ACKed its address");
+    machine.bus.write32(machine.bus.ctx, S5L8900_I2C1_BASE + I2C_STAT,
+                        I2C_STAT_MODE_MRX | I2C_STAT_ENABLE);
+    machine.bus.write32(machine.bus.ctx, S5L8900_I2C1_BASE + I2C_INT,
+                        I2C_INT_ALL);
+    camera_power_up(&machine);
+    CHECK(s5l_mt9d112_ready(machine.camera_sensor),
+          "OpeniBoot GPIO/MCLK sequence did not power up sensor");
+    CHECK(machine.camera_sensor->power_edges == 1u &&
+          machine.camera_sensor->standby_edges == 2u &&
+          machine.camera_sensor->reset_edges == 2u &&
+          machine.camera_sensor->clock_changes == 1u,
+          "camera GPIO sequence counters were p=%llu s=%llu r=%llu c=%llu",
+          (unsigned long long)machine.camera_sensor->power_edges,
+          (unsigned long long)machine.camera_sensor->standby_edges,
+          (unsigned long long)machine.camera_sensor->reset_edges,
+          (unsigned long long)machine.camera_sensor->clock_changes);
     CHECK(read_word(&machine.i2c[1], MT9D112_REG_CHIP_VERSION) == MT9D112_CHIP_VERSION,
-          "MT9D112 model ID did not read 0x1580");
+          "MT9D112 model ID did not read 0x1580 after power-up");
     CHECK(read_word(&machine.i2c[1], MT9D112_REG_I2C_ID) == 0x7a78u,
           "MT9D112 I2C identity did not read 0x7a78");
     CHECK(!s5l_mt9d112_parallel_enabled(machine.camera_sensor),
@@ -123,6 +162,7 @@ static void test_register_words_auto_increment_and_controls(void) {
         return;
     }
     s5l_i2c_t *bus = &machine.i2c[1];
+    camera_power_up(&machine);
 
     write_word(bus, 0x4000u, 0x1357u);
     write_word(bus, 0x4002u, 0x2468u);
@@ -162,6 +202,7 @@ static void test_sensor_configuration_survives_snapshot(void) {
         s5l8900_free(&src); s5l8900_free(&dst);
         return;
     }
+    camera_power_up(&src);
     write_word(&src.i2c[1], 0x4000u, 0xa55au);
     uint8_t *snapshot = NULL;
     size_t length = 0;
@@ -173,12 +214,19 @@ static void test_sensor_configuration_survives_snapshot(void) {
         s5l8900_free(&src); s5l8900_free(&dst);
         return;
     }
+    camera_power_up(&dst);
     write_word(&dst.i2c[1], 0x4000u, 0x1111u);
     snapshot_status_t loaded = snapshot_load_mem(&dst, snapshot, length);
     CHECK(loaded == SNAP_OK, "sensor snapshot restore failed: %s",
           snapshot_strerror(loaded));
     CHECK(dst.camera_sensor->regs[0x4000u >> 1] == 0xa55au,
           "sensor register did not restore");
+    CHECK(s5l_mt9d112_ready(dst.camera_sensor) &&
+          dst.camera_sensor->power_edges == 1u &&
+          dst.camera_sensor->standby_edges == 2u &&
+          dst.camera_sensor->reset_edges == 2u &&
+          dst.camera_sensor->clock_changes == 1u,
+          "sensor GPIO/MCLK state did not restore from snapshot");
     CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
           dst.i2c[1].slaves[0].ctx != src.camera_sensor,
           "snapshot copied source camera callback pointer");
