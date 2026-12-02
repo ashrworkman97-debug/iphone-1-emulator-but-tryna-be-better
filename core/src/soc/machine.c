@@ -709,7 +709,7 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
             addr - S5L8900_GPIO_BASE == S5L_GPIO_FSEL) {
             unsigned group = (val >> 16) & 0xffu;
             unsigned bit = (val >> 8) & 0xffu;
-            if (group == 10u && bit == 0u)
+            if (((group << 8u) | bit) == MT9D112_GPIO_MCLK)
                 s5l_mt9d112_clock_function(m->camera_sensor,
                                             (val >> 1) & 0x7u);
         }
