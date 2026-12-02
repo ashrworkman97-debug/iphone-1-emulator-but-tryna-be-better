@@ -397,7 +397,8 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
             }
             if (value == S5L_FMC_CONTROL_READ_DATA ||
                 value == S5L_FMC_CONTROL_READ_DATA_BASIC) {
-                if (f->command == NAND_CMD_READ_ID &&
+                if (value == S5L_FMC_CONTROL_READ_DATA &&
+                    f->command == NAND_CMD_READ_ID &&
                     fmc_state_has_id_source(f, nand) &&
                     f->data_count == S5L_FMC_ID_BYTES - 1u &&
                     f->phase == S5L_FMC_PHASE_ADDRESS_ACKED) {
