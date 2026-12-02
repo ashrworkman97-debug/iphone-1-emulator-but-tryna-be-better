@@ -21,9 +21,23 @@ register-address / 16-bit data protocol (MSB first), sequential register access,
 the `0x3000` model ID (`0x1580`), the documented reset and parallel-output
 register state, and the sensor's 16-bit register image.
 
-Sensor state is included in snapshot v46. Legacy v39 and v45 saves remain
-readable and restore the sensor to its reset state. I²C callbacks remain
-destination-machine wiring rather than copied pointers.
+The sensor only ACKs I²C when all of its documented board prerequisites are met:
+
+- SoC power domain 3 is ungated through the S5L8900 power controller.
+- Clock1 CL2 gates `0x15`, `0x16`, `0x17`, and `0x18` are enabled. OpeniBoot
+  documents CL2_GATES at `0x3c500048`; bit clear means enabled.
+- MCLK is selected on GPIO `0xA00`.
+- GPIO `0x605` is powered on, standby `0xA01` is released, and reset
+  `0xA02` is released in the OpeniBoot sequence.
+
+The clock1 register model currently assumes its gate words reset to all ones
+(all gates disabled) because the original 1A543a clock-gate reset value has not
+been recovered. This assumption is explicit in `core/src/soc/clock.c`.
+
+Sensor state, pin state, power-domain state, and clock1 registers are included
+in snapshot v49. Legacy v39, v45, v46, v47, and v48 saves remain readable; for
+older formats the newly introduced hardware state is reset or re-derived from
+the saved power state. I²C callback pointers remain destination-machine wiring.
 
 ## Host-to-WASM bridge
 
@@ -34,13 +48,18 @@ pixel capture bus.
 
 ## Remaining guest-side work
 
+The iPhone device tree identifies `camin@1700000`, compatible
+`camin,s5l8900x`, at physical `0x39700000`, with interrupt 15 and power gate 3.
 The board schematic confirms that the MT9D112 data and clock/sync signals reach
-the S5L8900 CAMIN pins. The remaining implementation is the S5L8900 CIF receiver,
-its guest-visible register map and DMA/frame-completion behaviour, and the
-original camera driver's exact setup/stream sequence. Then the captured pixels
-must be exposed to the guest and written through the original Camera Roll path.
+the S5L8900 CAMIN pins.
 
-The CIF MMIO register map and interrupt/DMA sequence have not yet been verified
-against the 1A543a device tree and driver. The unmodified Camera app therefore
-remains unverified and does not yet receive webcam frames. The 2007 Camera app
-had no zoom control, so no zoom control is added to the original UI.
+The remaining implementation is the AppleH1CamIn/S5L8900 CIF receiver, its
+guest-visible register map and DMA/frame-completion behavior, and the original
+camera driver's exact setup/stream sequence. The 1A543a CIF MMIO register and
+interrupt/DMA sequence have not been verified. A later Samsung FIMC register
+map is not treated as proof of equivalence.
+
+After the CIF path is understood, captured pixels must be exposed to the guest
+and written through the original Camera Roll path. The unmodified Camera app
+therefore remains unverified and does not yet receive webcam frames. The 2007
+Camera app had no zoom control, so no zoom control is added to the original UI.
