@@ -1611,6 +1611,7 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
         else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V46 &&
                  version != SNAPSHOT_LEGACY_V45 &&
                  version != SNAPSHOT_LEGACY_V39)
             io->err = SNAP_ERR_VERSION;
