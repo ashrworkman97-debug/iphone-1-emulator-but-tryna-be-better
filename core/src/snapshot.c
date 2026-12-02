@@ -148,7 +148,7 @@ SNAP_SIZE_GUARD(s5l_usbotg_t,      4,     "snap_usbotg");
  * access and unknown-offset accounting, and the work/refusal counters. */
 SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
-SNAP_SIZE_GUARD(s5l_fmc_t,          48,   "snap_fmc");
+SNAP_SIZE_GUARD(s5l_fmc_t,          68,   "snap_fmc");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -223,7 +223,7 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * ring's pointer and counters (232). Never serialised: snap_apply() resets the
  * streams, the ring belongs to the live frontend. Byte format unchanged. */
 /* The 48-byte serialized FMC state is inserted beside the DMA devices. */
-SNAP_SIZE_GUARD(s5l8900_t,         127776, "snap_mach");
+SNAP_SIZE_GUARD(s5l8900_t,         127808, "snap_mach");
 #endif
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1104,29 +1104,59 @@ static void snap_nor(sn_io_t *io, s5l_nor_t *n) {
  * and the interpreter tick-batching state/counters, MBX work ledger, uart4 host-peer
  * callbacks/context and WFI pacing callback/context/counters (live host
  * policy/measurement),
- * `nor.data` and `stubs[].regs`/`stubs[].name` (host allocations / string
- * literals). ram_base/ram_size live in GEOM.
+ * `nor.data`, `nand`/its sparse page tree and bad-block table, and
+ * `stubs[].regs`/`stubs[].name` (host allocations / string literals).
+ * The NAND media remains attached to the live machine when a checkpoint is
+ * restored; the media contents are not embedded in CPU/device snapshots.
+ * ram_base/ram_size live in GEOM.
  */
 static bool fmc_state_valid(const s5l_fmc_t *f) {
-    if (!f || f->phase > S5L_FMC_PHASE_DATA_READY ||
-        (f->selected_bank != 0u && f->selected_bank != 0xffu) ||
-        f->fifo_count > S5L_FMC_ID_BYTES ||
-        f->fifo_pos > S5L_FMC_ID_BYTES)
+    if (!f || f->phase > S5L_FMC_PHASE_PAGE_READ_ARMED ||
+        (f->selected_bank != 0u && f->selected_bank != 1u &&
+         f->selected_bank != 0xffu) ||
+        f->fifo_kind > S5L_FMC_FIFO_PAGE || f->page_valid > 1u ||
+        f->fifo_count > NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE ||
+        f->fifo_pos > f->fifo_count)
         return false;
+
     if (f->phase == S5L_FMC_PHASE_DATA_READY) {
-        if (!((f->fifo_count == S5L_FMC_ID_BYTES && f->fifo_pos == 0u) ||
-              (f->fifo_count == 0u && f->fifo_pos == S5L_FMC_ID_BYTES)))
+        if (f->fifo_kind == S5L_FMC_FIFO_NONE || f->fifo_count == 0u ||
+            (f->status & S5L_FMC_STATUS_DATA_READY) == 0u)
             return false;
-    } else if (f->fifo_count != 0u || f->fifo_pos != 0u) {
+        if (f->fifo_kind == S5L_FMC_FIFO_ID &&
+            f->fifo_count != S5L_FMC_ID_BYTES)
+            return false;
+        if (f->fifo_kind == S5L_FMC_FIFO_STATUS && f->fifo_count != 1u)
+            return false;
+    } else if (f->fifo_kind != S5L_FMC_FIFO_NONE ||
+               f->fifo_count != 0u || f->fifo_pos != 0u ||
+               (f->status & S5L_FMC_STATUS_DATA_READY) != 0u) {
         return false;
     }
-    if (f->phase == S5L_FMC_PHASE_ADDRESS_DONE &&
+
+    if ((f->phase == S5L_FMC_PHASE_ADDRESS_DONE ||
+         f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_DONE) &&
         (f->status & S5L_FMC_STATUS_ADDR_DONE) == 0u)
         return false;
-    if (f->phase == S5L_FMC_PHASE_ADDRESS_ACKED &&
+    if ((f->phase == S5L_FMC_PHASE_ADDRESS_ACKED ||
+         f->phase == S5L_FMC_PHASE_PAGE_ADDRESS_ACKED ||
+         f->phase == S5L_FMC_PHASE_PAGE_CONFIRM ||
+         f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMMAND ||
+         f->phase == S5L_FMC_PHASE_PAGE_DATA_COMMAND ||
+         f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED) &&
         (f->status & S5L_FMC_STATUS_ADDR_DONE) != 0u)
         return false;
+
+    if (f->phase >= S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND && !f->page_valid &&
+        f->phase != S5L_FMC_PHASE_PAGE_ADDRESS_COMMAND)
+        return false;
+    if (f->fifo_kind == S5L_FMC_FIFO_PAGE && !f->page_valid)
+        return false;
+    if (f->page_cursor > NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE)
+        return false;
+
     if ((f->status & ~(S5L_FMC_STATUS_BANK0_READY |
+                       S5L_FMC_STATUS_BANK1_READY |
                        S5L_FMC_STATUS_ADDR_DONE |
                        S5L_FMC_STATUS_DATA_READY)) != 0u)
         return false;
@@ -1137,7 +1167,9 @@ static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
     F32(f->config); F32(f->control); F32(f->command); F32(f->address);
     F32(f->address_count); F32(f->data_count); F32(f->status);
     F32(f->fifo_word); F32(f->reads); F32(f->writes); F32(f->rejected);
-    F8(f->phase); F8(f->selected_bank); F8(f->fifo_count); F8(f->fifo_pos);
+    F32(f->address1); F32(f->page_index); F32(f->page_cursor);
+    F32(f->fifo_count); F32(f->fifo_pos);
+    F8(f->phase); F8(f->selected_bank); F8(f->fifo_kind); F8(f->page_valid);
     if (sn_reading(io) && io->err == SNAP_OK && !fmc_state_valid(f))
         io->err = SNAP_ERR_CORRUPT;
 }
@@ -1446,6 +1478,7 @@ static snapshot_status_t snap_write(const s5l8900_t *cm, FILE *f,
 
 static bool snap_machine_valid(const s5l8900_t *m) {
     if (!m || !m->ram || !m->ram_size || !m->nor.data || !m->nor.size ||
+        !m->nand || !m->nand->buckets || !m->nand->bad ||
         m->stub_count > S5L_STUB_MAX ||
         m->uart0.tx_len >= UART_TX_BUFFER ||
         m->uart4.tx_len >= UART_TX_BUFFER ||
