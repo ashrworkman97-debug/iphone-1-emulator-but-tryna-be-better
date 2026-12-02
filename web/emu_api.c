@@ -777,7 +777,7 @@ EMSCRIPTEN_KEEPALIVE
 unsigned emu_camera_frame_sequence(void) {
     if (!machine_ready || !machine.camera_sensor) return 0u;
     uint64_t sequence = s5l_mt9d112_host_frame_sequence(machine.camera_sensor);
-    return sequence > UINT_MAX ? UINT_MAX : (unsigned)sequence;
+    return sequence > UINT32_MAX ? UINT32_MAX : (unsigned)sequence;
 }
 
 EMSCRIPTEN_KEEPALIVE
