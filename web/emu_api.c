@@ -318,6 +318,25 @@ int emu_init(const uint8_t *kernel, size_t kernel_size,
  * checkpoint. The browser persists both buffers in one IndexedDB record and
  * imports NAND before loading the matching snapshot fingerprint. */
 EMSCRIPTEN_KEEPALIVE
+int emu_reset_nand_image(void) {
+    if (!machine_ready || !machine.nand) {
+        set_error("machine NAND is not initialized");
+        return -1;
+    }
+    nand_sparse_t blank;
+    if (!nand_sparse_init(&blank, machine.nand->page_size,
+                          machine.nand->spare_size,
+                          machine.nand->pages_per_block,
+                          machine.nand->block_count)) {
+        set_error("could not allocate erased NAND geometry");
+        return -2;
+    }
+    nand_sparse_free(machine.nand);
+    *machine.nand = blank;
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
 int emu_load_nand_image(const uint8_t *bytes, size_t length) {
     if (!machine_ready || !machine.nand) {
         set_error("machine NAND is not initialized");
