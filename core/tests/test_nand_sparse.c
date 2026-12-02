@@ -51,6 +51,22 @@ static void test_program_read_and_erase(void) {
     nand_sparse_free(&n);
 }
 
+static void test_byte_ranges_cross_data_and_oob(void) {
+    nand_sparse_t n;
+    CHECK(nand_sparse_init(&n, 16, 4, 4, 2));
+    uint8_t data[16], spare[4], out[8];
+    for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)(0x80u + i);
+    for (unsigned i = 0; i < sizeof spare; i++) spare[i] = (uint8_t)(0x40u + i);
+    CHECK(nand_sparse_program_page(&n, 1, data, spare) == NAND_OK);
+    CHECK(nand_sparse_read_bytes(&n, 1, 12u, out, sizeof out) == NAND_OK);
+    CHECK(memcmp(out, data + 12, 4) == 0);
+    CHECK(memcmp(out + 4, spare, 4) == 0);
+    CHECK(nand_sparse_read_bytes(&n, 1, 18u, out, 4u) == NAND_OK);
+    CHECK(memcmp(out, spare + 2, 2) == 0 && out[2] == 0xffu);
+    CHECK(nand_sparse_read_bytes(&n, 1, 20u, out, 1u) == NAND_ERR_RANGE);
+    nand_sparse_free(&n);
+}
+
 static void test_range_bad_and_empty_program(void) {
     nand_sparse_t n;
     CHECK(nand_sparse_init(&n, 64, 8, 4, 4));
@@ -91,6 +107,7 @@ static void test_hash_growth_and_collisions(void) {
 int main(void) {
     test_erased_is_implicit();
     test_program_read_and_erase();
+    test_byte_ranges_cross_data_and_oob();
     test_range_bad_and_empty_program();
     test_hash_growth_and_collisions();
     printf("Sparse NAND: %d passed, %d failed\n", pass, fail);
