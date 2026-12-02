@@ -351,7 +351,7 @@ static void test_page_read_uses_machine_dma_fifo(void) {
 
 static void test_program_and_erase_through_dma(void) {
     s5l8900_t m;
-    if (!s5l8900_init_soc(&m, 0x08000000u, 16u << 20)) {
+    if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
         CHECK(false, "could not initialize machine for NAND write test");
         return;
     }
@@ -530,7 +530,7 @@ static void test_program_and_erase_through_dma(void) {
 
 static void test_machine_mmio_and_snapshot(void) {
     s5l8900_t m;
-    if (!s5l8900_init_soc(&m, 0x08000000u, 16u << 20)) {
+    if (!s5l8900_init(&m, 0x08000000u, 16u << 20)) {
         CHECK(false, "could not initialize machine for FMC bus test");
         return;
     }
