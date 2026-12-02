@@ -67,6 +67,55 @@ static bool is_all_erased(const uint8_t *p, size_t n) {
     return true;
 }
 
+static uint64_t fingerprint_bytes(uint64_t h, const uint8_t *p,
+                                   size_t length) {
+    for (size_t i = 0; i < length; i++) {
+        h ^= p[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
+}
+
+static uint64_t fingerprint_u32(uint64_t h, uint32_t value) {
+    uint8_t bytes[4] = {
+        (uint8_t)value, (uint8_t)(value >> 8),
+        (uint8_t)(value >> 16), (uint8_t)(value >> 24)
+    };
+    return fingerprint_bytes(h, bytes, sizeof bytes);
+}
+
+static uint64_t geometry_fingerprint(uint32_t page_size, uint32_t spare_size,
+                                     uint32_t pages_per_block,
+                                     uint32_t block_count) {
+    uint64_t h = UINT64_C(14695981039346656037);
+    h = fingerprint_u32(h, UINT32_C(0x47454f4d)); /* "GEOM" */
+    h = fingerprint_u32(h, page_size);
+    h = fingerprint_u32(h, spare_size);
+    h = fingerprint_u32(h, pages_per_block);
+    h = fingerprint_u32(h, block_count);
+    return h;
+}
+
+/* XOR-composable contributions make insert, program, erase and bad-block
+ * updates O(page-size) or O(1) without walking the entire sparse address space.
+ * This is a consistency identifier, not a cryptographic authenticity check. */
+static uint64_t page_fingerprint(const nand_sparse_t *n,
+                                 const nand_sparse_page_t *page) {
+    if (!n || !page) return 0u;
+    uint64_t h = UINT64_C(14695981039346656037);
+    h = fingerprint_u32(h, UINT32_C(0x50414745)); /* "PAGE" */
+    h = fingerprint_u32(h, page->index);
+    return fingerprint_bytes(h, page->bytes,
+                              (size_t)n->page_size + n->spare_size);
+}
+
+static uint64_t bad_block_fingerprint(uint32_t block) {
+    uint64_t h = UINT64_C(14695981039346656037);
+    h = fingerprint_u32(h, UINT32_C(0x42414421)); /* "BAD!" */
+    return fingerprint_u32(h, block);
+}
+
+
 bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
                       uint32_t spare_size, uint32_t pages_per_block,
                       uint32_t block_count) {
@@ -92,6 +141,8 @@ bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
     n->block_count = block_count;
     n->total_pages = (uint32_t)pages;
     n->bucket_count = 256u;
+    n->fingerprint = geometry_fingerprint(page_size, spare_size,
+                                          pages_per_block, block_count);
     return true;
 }
 
@@ -118,6 +169,10 @@ uint32_t nand_sparse_total_pages(const nand_sparse_t *n) {
 
 size_t nand_sparse_allocated_pages(const nand_sparse_t *n) {
     return n ? n->allocated_pages : 0u;
+}
+
+uint64_t nand_sparse_fingerprint(const nand_sparse_t *n) {
+    return n ? n->fingerprint : 0u;
 }
 
 nand_status_t nand_sparse_read_bytes(const nand_sparse_t *n, uint32_t page,
@@ -176,6 +231,7 @@ nand_status_t nand_sparse_program_page(nand_sparse_t *n, uint32_t page,
     if (n->bad[block]) return NAND_ERR_BAD_BLOCK;
 
     nand_sparse_page_t *p = find_page(n, page);
+    uint64_t old_fingerprint = page_fingerprint(n, p);
     const uint8_t *old_data = p ? p->bytes : NULL;
     const uint8_t *old_spare = p ? p->bytes + n->page_size : NULL;
     if (data) {
@@ -215,8 +271,13 @@ nand_status_t nand_sparse_program_page(nand_sparse_t *n, uint32_t page,
         for (uint32_t i = 0; i < n->spare_size; i++)
             p->bytes[n->page_size + i] &= spare[i];
 
-    if (is_all_erased(p->bytes, (size_t)n->page_size + n->spare_size))
+    uint64_t new_fingerprint = 0u;
+    if (is_all_erased(p->bytes, (size_t)n->page_size + n->spare_size)) {
         unlink_page(n, page);
+    } else {
+        new_fingerprint = page_fingerprint(n, p);
+    }
+    n->fingerprint ^= old_fingerprint ^ new_fingerprint;
     return NAND_OK;
 }
 
@@ -232,6 +293,7 @@ nand_status_t nand_sparse_erase_block(nand_sparse_t *n, uint32_t block) {
             nand_sparse_page_t *p = *link;
             if (p->index >= first && p->index < end) {
                 *link = p->next;
+                n->fingerprint ^= page_fingerprint(n, p);
                 free(p);
                 n->allocated_pages--;
             } else {
@@ -243,7 +305,10 @@ nand_status_t nand_sparse_erase_block(nand_sparse_t *n, uint32_t block) {
 }
 
 void nand_sparse_mark_bad(nand_sparse_t *n, uint32_t block) {
-    if (n && n->bad && block < n->block_count) n->bad[block] = 1u;
+    if (n && n->bad && block < n->block_count && !n->bad[block]) {
+        n->bad[block] = 1u;
+        n->fingerprint ^= bad_block_fingerprint(block);
+    }
 }
 
 bool nand_sparse_is_bad(const nand_sparse_t *n, uint32_t block) {
