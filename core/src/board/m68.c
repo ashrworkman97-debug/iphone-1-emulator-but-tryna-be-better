@@ -1,5 +1,6 @@
 #include "board.h"
 #include <string.h>
+#include <stdlib.h>
 
 /*
  * Apple CHRP NVRAM partition header (IODTNVRAM::initNVRAMImage):
