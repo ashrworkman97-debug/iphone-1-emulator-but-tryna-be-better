@@ -130,9 +130,11 @@ are still required before calling this path guest-validated.
    verify its PL080 transfers land the expected main and OOB bytes in guest RAM.
    The related S5L8700 reference is evidence for the protocol family, not proof
    of identical 8900 timing and register semantics.
-2. **ECC plus NAND mutation.** Reproduce the exact 1A543a ECC path and results,
-   then add program and block-erase transactions with their true completion and
-   failure semantics. The raw NAND bit-clearing rule must remain enforced.
+2. **Unchanged-guest write/erase validation and ECC.** Compare the exact
+   1A543a program and erase command sequences, FIFO controls, status bits and
+   failure behavior against this family-derived implementation. Reproduce the
+   1A543a ECC path and results; do not treat the related S5L8700 reference as
+   proof that 8900 ECC registers or timings are identical.
 3. **Guest creates its own metadata.** The binary contains `nand-erase` and
    `nand-enable-reformat` boot-argument paths and a warning to use PurpleRestore
    for blank NAND. On a separate disposable device, investigate whether the
