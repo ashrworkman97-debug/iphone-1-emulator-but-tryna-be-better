@@ -1120,8 +1120,9 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
         f->fifo_kind > S5L_FMC_FIFO_WRITE_PAGE ||
         f->page_valid > 1u || f->page_first_transfer > 1u ||
         f->page_operation > S5L_FMC_OP_ERASE ||
-        f->page_status != 0u && f->page_status != S5L_FMC_READY_STATUS &&
-            f->page_status != (S5L_FMC_READY_STATUS | 1u) ||
+        (f->page_status != 0u &&
+         f->page_status != S5L_FMC_READY_STATUS &&
+         f->page_status != (S5L_FMC_READY_STATUS | 1u)) ||
         f->reserved != 0u ||
         f->fifo_count > media_bytes || f->fifo_pos > f->fifo_count ||
         f->page_cursor > media_bytes)
@@ -1563,6 +1564,7 @@ static snapshot_status_t snap_write(const s5l8900_t *cm, FILE *f,
 static bool snap_machine_valid(const s5l8900_t *m) {
     if (!m || !m->ram || !m->ram_size || !m->nor.data || !m->nor.size ||
         !m->nand || !m->nand->buckets || !m->nand->bad ||
+        !fmc_state_valid(&m->fmc) ||
         m->stub_count > S5L_STUB_MAX ||
         m->uart0.tx_len >= UART_TX_BUFFER ||
         m->uart4.tx_len >= UART_TX_BUFFER ||
