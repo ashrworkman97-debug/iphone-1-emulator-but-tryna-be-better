@@ -230,6 +230,7 @@ SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
 #endif
 
 #define SNAPSHOT_LEGACY_V39 39u
+#define SNAPSHOT_LEGACY_V45 45u
 
 /* ---------------------------------------------------------------- the IO --- */
 
