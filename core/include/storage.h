@@ -56,6 +56,16 @@ storage_status_t storage_save_nand(const nand_t *n, const char *path);
 storage_status_t storage_load_nand(nand_t *n, const char *path);
 
 /*
+ * Sparse NAND persistence for the physical M68 device. The container stores
+ * only materialized pages, their OOB bytes, and bad-block marks; erased pages
+ * remain implicit. Loading is transactional and requires matching geometry.
+ */
+storage_status_t storage_save_sparse_nand(const nand_sparse_t *n,
+                                          const char *path);
+storage_status_t storage_load_sparse_nand(nand_sparse_t *n,
+                                          const char *path);
+
+/*
  * NOR persistence. An untethered jailbreak on this SoC (24kpwn) persists its
  * payload in NOR, so flash changes must survive a relaunch just as NAND
  * changes do.
