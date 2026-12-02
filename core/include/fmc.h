@@ -83,6 +83,13 @@ typedef enum {
     S5L_FMC_FIFO_WRITE_PAGE
 } s5l_fmc_fifo_kind_t;
 
+typedef enum {
+    S5L_FMC_OP_NONE = 0,
+    S5L_FMC_OP_READ = 1,
+    S5L_FMC_OP_PROGRAM = 2,
+    S5L_FMC_OP_ERASE = 3
+} s5l_fmc_page_operation_t;
+
 typedef struct {
     uint32_t config;
     uint32_t control;
