@@ -148,14 +148,18 @@ async function start(recovery = null) {
     }
   };
   startTime = performance.now();
-  const checkpoint = savedRecord ? await checkpointBytes(savedRecord) : null;
-  const nandImage = savedRecord ? await nandImageBytes(savedRecord) : null;
-  if (savedRecord?.version === PROFILE_VERSION && !nandImage)
-    throw new Error('This phone save is missing its paired NAND image.');
-  const transfer = [];
-  if (checkpoint) transfer.push(checkpoint);
-  if (nandImage) transfer.push(nandImage);
-  worker.postMessage({type:'start', cpi, checkpoint, nandImage}, transfer);
+  try {
+    const checkpoint = savedRecord ? await checkpointBytes(savedRecord) : null;
+    const nandImage = savedRecord ? await nandImageBytes(savedRecord) : null;
+    if (savedRecord?.version === PROFILE_VERSION && !nandImage)
+      throw new Error('This phone save is missing its paired NAND image.');
+    const transfer = [];
+    if (checkpoint) transfer.push(checkpoint);
+    if (nandImage) transfer.push(nandImage);
+    worker.postMessage({type:'start', cpi, checkpoint, nandImage}, transfer);
+  } catch (error) {
+    fail(error);
+  }
 }
 
 // Browsers start audio only from a user gesture; the guest keeps running silently until then.
