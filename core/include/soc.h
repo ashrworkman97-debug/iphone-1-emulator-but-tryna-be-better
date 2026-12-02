@@ -4452,7 +4452,7 @@ typedef struct {
  * stopped being stubs, 15 until the two halves of /arm-io/gpio did, 17 until
  * uart4 was decoded, 20 until the two I2S windows were, and 22 with the two
  * PL080 DMA controllers. */
-#define S5L_WINDOW_MAX (S5L_STUB_MAX + 22u)
+#define S5L_WINDOW_MAX (S5L_STUB_MAX + 23u)
 
 /*
  * Every window this machine decodes: the modelled devices first, then the
