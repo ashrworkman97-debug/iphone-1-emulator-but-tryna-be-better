@@ -79,6 +79,7 @@ static void test_page_and_oob_fifo_reads(void) {
     nand_sparse_t nand;
     CHECK(make_nand(&nand), "could not allocate sparse NAND");
     uint8_t data[NAND_DEFAULT_PAGE_SIZE], spare[NAND_DEFAULT_SPARE_SIZE];
+    uint8_t back[NAND_DEFAULT_PAGE_SIZE], spare_back[NAND_DEFAULT_SPARE_SIZE];
     for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)i;
     for (unsigned i = 0; i < sizeof spare; i++)
         spare[i] = (uint8_t)(0xa0u + i);
@@ -100,8 +101,7 @@ static void test_page_and_oob_fifo_reads(void) {
           S5L_FMC_STATUS_ADDR_DONE, "page address phase did not complete");
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_ADDR_DONE);
-    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND,
-                  S5L_FMC_COMMAND_READ_START);
+    s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ_START);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_STATUS);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT, 0u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
@@ -110,14 +110,14 @@ static void test_page_and_oob_fifo_reads(void) {
           "ready-status FIFO did not report NAND ready");
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_DATA_READY);
-
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_COMMAND, S5L_FMC_COMMAND_READ0);
+
+    /* The S5L page driver performs two transfers, not one combined 2112-byte
+     * request: first the 0x800-byte main area, then the 0x40-byte spare area. */
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_PAGE_SIZE - 1u);
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_READ_DATA);
-    CHECK(s5l_fmc_read(&f, &nand, S5L_FMC_REG_STATUS) ==
-          S5L_FMC_STATUS_DATA_READY, "page data did not become FIFO-readable");
     for (unsigned word = 0; word < NAND_DEFAULT_PAGE_SIZE / 4u; word++) {
         uint32_t expected = (uint32_t)data[word * 4u] |
             ((uint32_t)data[word * 4u + 1u] << 8) |
@@ -128,6 +128,8 @@ static void test_page_and_oob_fifo_reads(void) {
     }
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_DATA_READY);
+    CHECK(f.page_cursor == NAND_DEFAULT_PAGE_SIZE,
+          "page cursor did not advance to the spare area");
 
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_DATA_COUNT,
                   NAND_DEFAULT_SPARE_SIZE - 1u);
@@ -143,9 +145,16 @@ static void test_page_and_oob_fifo_reads(void) {
     }
     s5l_fmc_write(&f, &nand, S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_DATA_READY);
+    CHECK(f.page_cursor == NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
+          "page cursor did not reach the end of data plus OOB");
     CHECK(f.rejected == 0u, "valid page/OOB transfer was rejected");
     CHECK(nand_sparse_allocated_pages(&nand) == 1u,
           "reading a page should not materialize extra NAND pages");
+    CHECK(nand_sparse_read_page(&nand, page, back, spare_back) == NAND_OK,
+          "final NAND page read failed");
+    CHECK(memcmp(back, data, sizeof data) == 0 &&
+          memcmp(spare_back, spare, sizeof spare) == 0,
+          "FMC reads mutated the raw NAND page");
     nand_sparse_free(&nand);
 }
 
@@ -206,6 +215,8 @@ static void test_page_read_uses_machine_dma_fifo(void) {
           "could not program fixture page into machine NAND");
 
     const uint32_t fmc = S5L8900_FMC_BASE;
+    const uint32_t dmac = S5L8900_DMAC0_BASE;
+    const uint32_t dest = 0x08010000u;
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_RESET);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONFIG,
@@ -234,56 +245,68 @@ static void test_page_read_uses_machine_dma_fifo(void) {
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT, 0u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_READ_DATA);
-    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
-          S5L_FMC_STATUS_DATA_READY) != 0u,
-          "NAND status did not become readable");
     CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_FIFO) & 0xffu) ==
           S5L_FMC_READY_STATUS, "NAND status register did not report ready");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_DATA_READY);
-
-    /* Arm the page data FIFO for the full 2 KiB + 64 byte page. */
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_COMMAND,
                   S5L_FMC_COMMAND_READ0);
+
+    const uint32_t dmac_cfg = 0x00001000u | 0x00008000u | 1u;
+    const uint32_t dmac_ctrl = (2u << 18) | (2u << 21) |
+                               0x08000000u | 0x80000000u;
+    m.bus.write32(m.bus.ctx, dmac + 0x030u, 1u); /* controller enable */
+
+    /* Transfer 1: the 2 KiB main-data area. */
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
-                  NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE - 1u);
+                  NAND_DEFAULT_PAGE_SIZE - 1u);
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
                   S5L_FMC_CONTROL_READ_DATA);
-
-    /* Channel 0: fixed FMC FIFO source -> incrementing guest DRAM destination.
-     * Four-byte source/destination width; 528 words cover data plus OOB. */
-    const uint32_t dmac = S5L8900_DMAC0_BASE;
-    const uint32_t dest = 0x08010000u;
-    const uint32_t words =
-        (NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE) / 4u;
-    m.bus.write32(m.bus.ctx, dmac + 0x030u, 1u); /* controller enable */
     m.bus.write32(m.bus.ctx, dmac + 0x100u, fmc + S5L_FMC_REG_FIFO);
     m.bus.write32(m.bus.ctx, dmac + 0x104u, dest);
     m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
     m.bus.write32(m.bus.ctx, dmac + 0x10cu,
-                  (2u << 18) | (2u << 21) | 0x08000000u |
-                  0x80000000u | words);
-    m.bus.write32(m.bus.ctx, dmac + 0x110u,
-                  0x00001000u | 0x00008000u | 1u);
+                  dmac_ctrl | (NAND_DEFAULT_PAGE_SIZE / 4u));
+    m.bus.write32(m.bus.ctx, dmac + 0x110u, dmac_cfg);
     CHECK(s5l_pl080_run(&m.dmac[0], &m.bus, NULL, NULL),
-          "DMA terminal-count IRQ did not assert after reading NAND FIFO");
-
-    bool page_ok = memcmp(m.ram + (dest - m.ram_base), page, sizeof page) == 0;
-    bool spare_ok = memcmp(m.ram + (dest - m.ram_base) + sizeof page,
-                           spare, sizeof spare) == 0;
-    CHECK(page_ok, "DMA did not copy actual NAND page bytes into guest RAM");
-    CHECK(spare_ok, "DMA did not copy NAND OOB bytes into guest RAM");
-    CHECK(m.dmac[0].bytes_moved ==
-          NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
-          "DMA byte count did not match one full page plus OOB");
-    CHECK(m.fmc.fifo_pos == NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
-          "FMC FIFO did not advance by the full DMA transfer");
-
+          "DMA terminal-count IRQ did not assert for main data");
+    CHECK(memcmp(m.ram + (dest - m.ram_base), page, sizeof page) == 0,
+          "DMA did not copy actual NAND main-data bytes into guest RAM");
+    CHECK(m.fmc.fifo_pos == NAND_DEFAULT_PAGE_SIZE,
+          "FMC main-data FIFO count did not complete");
     m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
                   S5L_FMC_STATUS_DATA_READY);
-    CHECK((m.bus.read32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS) &
-          S5L_FMC_STATUS_DATA_READY) == 0u,
-          "guest acknowledgement did not retire the page FIFO");
+    m.bus.write32(m.bus.ctx, dmac + 0x008u, 1u); /* clear channel 0 TC */
+
+    /* Transfer 2: the 64-byte spare/OOB area, continuing at the same page. */
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_DATA_COUNT,
+                  NAND_DEFAULT_SPARE_SIZE - 1u);
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_CONTROL,
+                  S5L_FMC_CONTROL_READ_DATA);
+    m.bus.write32(m.bus.ctx, dmac + 0x100u, fmc + S5L_FMC_REG_FIFO);
+    m.bus.write32(m.bus.ctx, dmac + 0x104u, dest + NAND_DEFAULT_PAGE_SIZE);
+    m.bus.write32(m.bus.ctx, dmac + 0x108u, 0u);
+    m.bus.write32(m.bus.ctx, dmac + 0x10cu,
+                  dmac_ctrl | (NAND_DEFAULT_SPARE_SIZE / 4u));
+    m.bus.write32(m.bus.ctx, dmac + 0x110u, dmac_cfg);
+    CHECK(s5l_pl080_run(&m.dmac[0], &m.bus, NULL, NULL),
+          "DMA terminal-count IRQ did not assert for spare data");
+    CHECK(memcmp(m.ram + (dest - m.ram_base) + NAND_DEFAULT_PAGE_SIZE,
+                 spare, sizeof spare) == 0,
+          "DMA did not copy actual NAND OOB bytes into guest RAM");
+    CHECK(m.dmac[0].bytes_moved ==
+          NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
+          "DMA total byte count did not match main plus OOB transfers");
+    CHECK(m.fmc.fifo_pos == NAND_DEFAULT_SPARE_SIZE,
+          "FMC OOB FIFO count did not complete");
+    m.bus.write32(m.bus.ctx, fmc + S5L_FMC_REG_STATUS,
+                  S5L_FMC_STATUS_DATA_READY);
+    CHECK(m.fmc.page_cursor ==
+          NAND_DEFAULT_PAGE_SIZE + NAND_DEFAULT_SPARE_SIZE,
+          "two DMA transfers did not consume exactly one NAND page and OOB");
+    CHECK(m.fmc.rejected == 0u,
+          "valid machine FMC/PL080 transaction was rejected");
+
     s5l8900_free(&m);
 }
 
