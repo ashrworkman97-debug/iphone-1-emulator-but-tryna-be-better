@@ -195,7 +195,34 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                 }
                 return;
             }
-            if (value == S5L_FMC_CONTROL_READ_DATA) {
+            if (value == S5L_FMC_CONTROL_CLEAR_READ_FIFO) {
+                if (f->phase == S5L_FMC_PHASE_DATA_READY &&
+                    f->fifo_kind != S5L_FMC_FIFO_NONE &&
+                    f->fifo_pos == f->fifo_count) {
+                    if (f->fifo_kind == S5L_FMC_FIFO_PAGE)
+                        f->page_cursor += f->fifo_count;
+                    f->fifo_kind = S5L_FMC_FIFO_NONE;
+                    f->fifo_count = 0u;
+                    f->fifo_pos = 0u;
+                    f->status &= ~S5L_FMC_STATUS_DATA_READY;
+                    f->phase = f->page_valid
+                             ? S5L_FMC_PHASE_PAGE_READ_ARMED
+                             : S5L_FMC_PHASE_ADDRESS_ACKED;
+                    f->control = 0u;
+                } else {
+                    f->rejected++;
+                    f->control = 0u;
+                }
+                return;
+            }
+            if (value == S5L_FMC_CONTROL_CLEAR_WRITE_FIFO) {
+                /* The write FIFO is implemented with the page-program path;
+                 * until one is in flight, clear is an idempotent empty flush. */
+                f->control = 0u;
+                return;
+            }
+            if (value == S5L_FMC_CONTROL_READ_DATA ||
+                value == S5L_FMC_CONTROL_READ_DATA_BASIC) {
                 if (f->command == NAND_CMD_READ_ID &&
                     fmc_state_has_id_source(f, nand) &&
                     f->data_count == S5L_FMC_ID_BYTES - 1u &&
