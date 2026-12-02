@@ -261,6 +261,14 @@ static void test_sensor_configuration_survives_snapshot(void) {
     }
     camera_power_up(&dst);
     write_word(&dst.i2c[1], 0x4000u, 0x1111u);
+    uint8_t *live_frame = malloc(MT9D112_HOST_FRAME_BYTES);
+    CHECK(live_frame != NULL, "could not allocate live webcam frame");
+    if (live_frame) {
+        memset(live_frame, 0x5au, MT9D112_HOST_FRAME_BYTES);
+        CHECK(s5l_mt9d112_set_host_frame(dst.camera_sensor, live_frame,
+                  MT9D112_HOST_FRAME_WIDTH, MT9D112_HOST_FRAME_HEIGHT),
+              "could not attach live webcam frame before restore");
+    }
     snapshot_status_t loaded = snapshot_load_mem(&dst, snapshot, length);
     CHECK(loaded == SNAP_OK, "sensor snapshot restore failed: %s",
           snapshot_strerror(loaded));
@@ -275,6 +283,12 @@ static void test_sensor_configuration_survives_snapshot(void) {
           dst.camera_sensor->reset_edges == 1u &&
           dst.camera_sensor->clock_changes == 1u,
           "sensor GPIO/MCLK state did not restore from snapshot");
+    const uint8_t *restored_live_frame =
+        s5l_mt9d112_host_frame(dst.camera_sensor);
+    CHECK(live_frame && restored_live_frame &&
+          memcmp(restored_live_frame, live_frame, MT9D112_HOST_FRAME_BYTES) == 0 &&
+          s5l_mt9d112_host_frame_sequence(dst.camera_sensor) == 1u,
+          "guest snapshot restore overwrote transient live webcam input");
     CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
           dst.i2c[1].slaves[0].ctx != src.camera_sensor,
           "snapshot copied source camera callback pointer");
@@ -284,6 +298,7 @@ static void test_sensor_configuration_survives_snapshot(void) {
     CHECK(dst.clock.regs[S5L8900_CLOCK_CL3_GATES >> 2] ==
           src.clock.regs[S5L8900_CLOCK_CL3_GATES >> 2],
           "snapshot did not restore CL3 clock-gate register");
+    free(live_frame);
     free(snapshot);
     s5l8900_free(&src);
     s5l8900_free(&dst);
