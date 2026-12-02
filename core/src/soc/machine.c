@@ -584,7 +584,7 @@ static uint32_t bus_read(void *ctx, uint32_t addr, unsigned bytes) {
          * than being answered with a fabricated lane. */
         v = s5l_usbotg_read(&m->usbotg, addr - S5L8900_USB_OTG_BASE);
     } else if (mmio_word(addr, bytes, S5L8900_FMC_BASE, S5L8900_DEV_SIZE)) {
-        v = s5l_fmc_read(&m->fmc, addr - S5L8900_FMC_BASE);
+        v = s5l_fmc_read(&m->fmc, m->nand, addr - S5L8900_FMC_BASE);
     } else if (mmio_word(addr, bytes, S5L8900_DMAC0_BASE, S5L8900_DEV_SIZE)) {
         /* Word accesses only: AppleARMPL080DMAC reaches this file through one
          * `ldr r0,[off, base]` at 0xc070ecd4 and one `str r2,[off, base]` at
@@ -756,7 +756,7 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
     }
     if (mmio_word(addr, bytes, S5L8900_FMC_BASE, S5L8900_DEV_SIZE)) {
         note_device(m, addr, val, true);
-        s5l_fmc_write(&m->fmc, addr - S5L8900_FMC_BASE, val);
+        s5l_fmc_write(&m->fmc, m->nand, addr - S5L8900_FMC_BASE, val);
         return;
     }
     /*
@@ -1523,6 +1523,35 @@ bool s5l8900_init_soc(s5l8900_t *m, uint32_t ram_base, uint32_t ram_size) {
     m->clcd.frame_ticks = m->tb_hz / S5L_CLCD_REFRESH_HZ;
     m->nor_base = S5L8900_NOR_BASE;
     if (!s5l_nor_init(&m->nor, S5L8900_NOR_SIZE)) {
+        free(m->audio_ring);
+        m->audio_ring = NULL;
+        free(m->ram);
+        m->ram = NULL;
+        free(m->mbx.edram);
+        m->mbx.edram = NULL;
+        return false;
+    }
+
+    /*
+     * Original iPhone1,1 NAND profile: two banks, each 8192 blocks of
+     * 128 x (2048 data + 64 spare) bytes. Erased pages are implicit, so
+     * attaching the full physical geometry does not allocate a 4 GiB buffer.
+     */
+    m->nand = calloc(1u, sizeof *m->nand);
+    if (!m->nand ||
+        !nand_sparse_init(m->nand, NAND_DEFAULT_PAGE_SIZE,
+                          NAND_DEFAULT_SPARE_SIZE,
+                          NAND_DEFAULT_PAGES_PER_BLOCK,
+                          S5L8900_NAND_BANKS *
+                          S5L8900_NAND_BLOCKS_PER_BANK)) {
+        if (m->nand) {
+            nand_sparse_free(m->nand);
+            free(m->nand);
+            m->nand = NULL;
+        }
+        s5l_nor_free(&m->nor);
+        free(m->audio_ring);
+        m->audio_ring = NULL;
         free(m->ram);
         m->ram = NULL;
         free(m->mbx.edram);
@@ -1611,6 +1640,11 @@ void s5l8900_free(s5l8900_t *m) {
     m->mbx.edram = NULL;
     free(m->audio_ring);
     m->audio_ring = NULL;
+    if (m->nand) {
+        nand_sparse_free(m->nand);
+        free(m->nand);
+        m->nand = NULL;
+    }
     s5l_nor_free(&m->nor);
 }
 
