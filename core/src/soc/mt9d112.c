@@ -207,8 +207,9 @@ bool s5l_mt9d112_set_host_frame(s5l_mt9d112_t *sensor,
 }
 
 void s5l_mt9d112_clear_host_frame(s5l_mt9d112_t *sensor) {
-    if (!sensor || !sensor->host_frame) return;
-    memset(sensor->host_frame, 0, MT9D112_HOST_FRAME_BYTES);
+    if (!sensor) return;
+    if (sensor->host_frame)
+        memset(sensor->host_frame, 0, MT9D112_HOST_FRAME_BYTES);
     sensor->host_frame_ready = false;
 }
 
