@@ -221,7 +221,7 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
-         "  --nand FILE       load/save sparse physical NAND media\\n"
+         "  --nand FILE       load/save sparse physical NAND media\n"
          "  --dump-ram FILE  write the guest RAM image when the run ends");
 }
 
@@ -613,10 +613,10 @@ int main(int argc,char **argv) {
     if (nand_path && !saved) {
         storage_status_t ns = storage_save_sparse_nand(m.nand, nand_path);
         if (ns != STORAGE_OK) {
-            fprintf(stderr, "NAND save failed: %s\\n", storage_strerror(ns));
+            fprintf(stderr, "NAND save failed: %s\n", storage_strerror(ns));
             exit_code = 1;
         } else {
-            fprintf(stderr, "saved sparse NAND %s: %zu materialized pages\\n",
+            fprintf(stderr, "saved sparse NAND %s: %zu materialized pages\n",
                     nand_path, nand_sparse_allocated_pages(m.nand));
         }
     }
