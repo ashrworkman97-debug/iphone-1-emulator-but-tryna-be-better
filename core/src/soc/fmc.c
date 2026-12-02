@@ -409,7 +409,10 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                 if (f->command == NAND_CMD_STATUS &&
                     fmc_state_has_id_source(f, nand) &&
                     f->data_count == 0u &&
-                    f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMMAND) {
+                    (f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMMAND ||
+                     (f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
+                      f->page_operation == S5L_FMC_OP_READ) ||
+                     f->phase == S5L_FMC_PHASE_PAGE_STATUS_COMPLETE)) {
                     if (!fmc_start_fifo(f, S5L_FMC_FIFO_STATUS, 1u))
                         f->rejected++;
                     return;
