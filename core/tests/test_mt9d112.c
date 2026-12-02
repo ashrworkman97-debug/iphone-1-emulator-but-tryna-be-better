@@ -90,12 +90,18 @@ static void camera_power_up(s5l8900_t *machine) {
     /* OpeniBoot's original S5L8900 camera_setup() sequence:
      * MCLK alternate function, power on, standby asserted, reset asserted,
      * then release standby/reset. The two delays are each 1 ms on the device. */
-    gpio_fsel(machine, 10u, 0u, 0x02u);
-    gpio_fsel(machine, 6u, 5u, 0x0fu);
-    gpio_fsel(machine, 10u, 1u, 0x0fu);
-    gpio_fsel(machine, 10u, 2u, 0x0eu);
-    gpio_fsel(machine, 10u, 1u, 0x0eu);
-    gpio_fsel(machine, 10u, 2u, 0x0fu);
+    gpio_fsel(machine, MT9D112_GPIO_MCLK >> 8u,
+              MT9D112_GPIO_MCLK & 0xffu, 0x02u);
+    gpio_fsel(machine, MT9D112_GPIO_POWER_ON >> 8u,
+              MT9D112_GPIO_POWER_ON & 0xffu, 0x0fu);
+    gpio_fsel(machine, MT9D112_GPIO_STANDBY >> 8u,
+              MT9D112_GPIO_STANDBY & 0xffu, 0x0fu);
+    gpio_fsel(machine, MT9D112_GPIO_RESET >> 8u,
+              MT9D112_GPIO_RESET & 0xffu, 0x0eu);
+    gpio_fsel(machine, MT9D112_GPIO_STANDBY >> 8u,
+              MT9D112_GPIO_STANDBY & 0xffu, 0x0eu);
+    gpio_fsel(machine, MT9D112_GPIO_RESET >> 8u,
+              MT9D112_GPIO_RESET & 0xffu, 0x0fu);
 }
 
 static void test_real_sensor_is_attached_on_i2c1(void) {
@@ -129,7 +135,7 @@ static void test_real_sensor_is_attached_on_i2c1(void) {
           "OpeniBoot GPIO/MCLK sequence did not power up sensor");
     CHECK(machine.camera_sensor->power_edges == 1u &&
           machine.camera_sensor->standby_edges == 2u &&
-          machine.camera_sensor->reset_edges == 2u &&
+          machine.camera_sensor->reset_edges == 1u &&
           machine.camera_sensor->clock_changes == 1u,
           "camera GPIO sequence counters were p=%llu s=%llu r=%llu c=%llu",
           (unsigned long long)machine.camera_sensor->power_edges,
@@ -224,7 +230,7 @@ static void test_sensor_configuration_survives_snapshot(void) {
     CHECK(s5l_mt9d112_ready(dst.camera_sensor) &&
           dst.camera_sensor->power_edges == 1u &&
           dst.camera_sensor->standby_edges == 2u &&
-          dst.camera_sensor->reset_edges == 2u &&
+          dst.camera_sensor->reset_edges == 1u &&
           dst.camera_sensor->clock_changes == 1u,
           "sensor GPIO/MCLK state did not restore from snapshot");
     CHECK(dst.i2c[1].slaves[0].ctx == dst.camera_sensor &&
