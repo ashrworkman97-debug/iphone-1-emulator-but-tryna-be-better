@@ -55,6 +55,8 @@ static bool m68_attach(s5l8900_t *m) {
     if (!s5l_i2c_attach(&m->i2c[1], &camera)) return false;
     s5l_mt9d112_power_domain(m->camera_sensor,
                              (m->power.state & MT9D112_POWER_MASK) == 0u);
+    s5l_mt9d112_clock_gates(m->camera_sensor,
+        m->clock.regs[S5L8900_CLOCK_CL2_GATES >> 2]);
     if (!s5l_gpio_watch(&m->gpio, MT9D112_GPIO_POWER_ON, m->camera_sensor,
                         s5l_mt9d112_power_pin)) return false;
     if (!s5l_gpio_watch(&m->gpio, MT9D112_GPIO_STANDBY, m->camera_sensor,
