@@ -150,39 +150,52 @@ are still required before calling this path guest-validated.
    large RAM-disk reservation. Measure guest free/wired memory and repeat real
    app workflows. Do not infer `/dev/disk0s1` readiness merely from an FMC ID.
 
-## Sparse NAND core primitive added
+## Sparse NAND and FMC connection
 
-The core now has a separate `nand_sparse_t` raw-device implementation. Erased
-pages are implicit, programmed data and OOB bytes are allocated per page, page
-programming preserves NAND's 1-to-0 rule, and block erase removes materialized
-pages. The existing dense `nand_t` API and its persistence format are unchanged.
-The native test target covers erased multi-gigabyte geometries, sparse allocation,
-data/OOB round trips, illegal bit transitions, bad blocks, hash-table growth,
-and erase reclamation.
+The M68 machine owns a two-bank `nand_sparse_t` with 2,048-byte data pages,
+64-byte OOB areas, 128 pages per block, and 8,192 blocks per bank. Erased pages
+are implicit. Programmed pages are allocated lazily; program enforces the NAND
+1-to-0 rule, block erase frees the affected entries, and bad-block marks are
+retained. The older dense `nand_t` API remains available for small tests.
 
-This is deliberately a backing primitive, not yet a guest-visible flash
-milestone: `s5l8900_t` does not own or attach this store to the FMC, and these
-sparse pages are not yet saved to host/browser persistent storage or tied to a
-snapshot generation. The next integration must connect the measured FMC
-transaction and PL080 DMA behavior to this store, then add durable page storage.
+The FMC is connected to this device through the existing machine MMIO bus.
+Page reads feed real data and OOB bytes through the FMC FIFO, and PL080 DMA
+moves them into guest DRAM. Page program accepts guest DMA data into a staged
+2,112-byte page buffer and commits only on program-confirm. Block erase changes
+raw NAND only on erase-confirm. The FMC's in-flight read/write state is included
+in snapshot version 44.
+
+The snapshot GEOM section now records NAND geometry and a deterministic media
+fingerprint covering programmed data, OOB, and bad-block marks. A machine
+checkpoint is rejected before CPU restore if the live NAND differs from the
+media it was saved with. This is an identity/consistency guard, not durable
+storage: NAND pages are still host-owned memory and currently start erased when
+a new machine is initialized.
+
+The reset/READ-ID sequence is measured from 1A543a. Page read, program and
+erase sequencing is derived from the related S5L controller family; it remains
+unverified against the exact 1A543a driver. ECC, durable sparse storage for
+native/browser frontends, Apple VFL/FTL initialization, block-device
+publication, and a mounted filesystem remain future work. The existing dense
+`storage.c` container is not a suitable multi-gigabyte sparse backing format.
 
 ## Backing and persistence constraints
 
-Before provisioning a supported multi-gigabyte geometry, connect the new sparse
-page backend to the raw NAND device and FMC: erased pages are implicit,
-written data/OOB pages are materialized, and block erase removes their entries.
-The backing remains outside guest DRAM; host allocation and guest physical memory
-must not be conflated. Preserve the existing small-device tests and add sparse
-read/program/erase and allocation-failure tests. Browser storage needs its own
-bounded page cache and durable chunk format; the current whole-NAND stdio
-container is not that implementation.
+The sparse NAND geometry is now attached to the guest FMC, but its pages are
+not durable across process restart. Native storage needs a transactional sparse
+page store; browser storage needs a bounded page cache and durable chunk format.
+Do not regress to eager multi-gigabyte allocation or use the dense whole-image
+container for the full physical device. Allocation-failure tests and storage
+integrity tests must cover both implementations.
 
-A saved CPU/device checkpoint must identify the exact immutable NAND generation
-it accompanies. Saving CPU state and newer disk pages independently can corrupt
-a filesystem on restore. Include in-flight controller/DMA state and commit the
-checkpoint-to-disk-generation reference atomically, retaining the previous valid
-pair. Existing v39 RAM-disk profiles must remain loadable and must not silently
-acquire a different disk generation or geometry.
+A CPU/device checkpoint now carries the NAND geometry and committed-media
+fingerprint, and refuses to load against a different live medium. That closes
+the immediate mismatch hole for this in-memory backing. When durable media is
+added, replace the content fingerprint's role with an immutable NAND generation
+identifier and commit the checkpoint-to-generation reference atomically,
+retaining the previous valid pair. Include any in-flight controller/DMA state
+in checkpoints. Existing v39 RAM-disk profiles must remain loadable and must
+not silently acquire a different disk generation or geometry.
 
 Compaction is the verified current mitigation. This storage work removes its
 6.125 MiB free-space constraint only after real block I/O and persistence gates
