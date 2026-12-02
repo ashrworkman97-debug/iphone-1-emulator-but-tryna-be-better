@@ -741,45 +741,47 @@ int emu_button_state(unsigned which) {
 }
 
 
-/* Host webcam input is transient peripheral data, not saved guest state.
- * A future iPhone sensor/controller model can consume this 4:3 RGBA source. */
-#define EMU_CAMERA_INPUT_WIDTH 320u
-#define EMU_CAMERA_INPUT_HEIGHT 240u
-#define EMU_CAMERA_INPUT_BYTES (EMU_CAMERA_INPUT_WIDTH * EMU_CAMERA_INPUT_HEIGHT * 4u)
-
-static uint8_t camera_input_frame[EMU_CAMERA_INPUT_BYTES];
-static unsigned camera_input_sequence;
-static bool camera_input_ready;
-
+/* Browser webcam input is owned by the actual M68 MT9D112 sensor model.
+ * The current CIF receiver is not yet implemented; a future receiver can read
+ * this sensor's latest frame when its parallel output is active. */
 EMSCRIPTEN_KEEPALIVE
 int emu_camera_set_frame(const uint8_t *rgba, unsigned width, unsigned height) {
-    if (!rgba) {
-        set_error("camera frame pointer is null");
+    if (!machine_ready || !machine.camera_sensor) {
+        set_error("the M68 camera sensor is not initialized");
         return -1;
     }
-    if (width != EMU_CAMERA_INPUT_WIDTH || height != EMU_CAMERA_INPUT_HEIGHT) {
-        set_error("camera frame must be 320 by 240 RGBA");
+    if (!s5l_mt9d112_set_host_frame(machine.camera_sensor, rgba, width, height)) {
+        set_error("camera frame must be a non-null 320 by 240 RGBA image");
         return -2;
     }
-    memcpy(camera_input_frame, rgba, sizeof camera_input_frame);
-    camera_input_ready = true;
-    camera_input_sequence++;
     return 0;
 }
 
 EMSCRIPTEN_KEEPALIVE
 int emu_camera_clear(void) {
-    memset(camera_input_frame, 0, sizeof camera_input_frame);
-    camera_input_ready = false;
+    if (!machine_ready || !machine.camera_sensor) {
+        set_error("the M68 camera sensor is not initialized");
+        return -1;
+    }
+    s5l_mt9d112_clear_host_frame(machine.camera_sensor);
     return 0;
 }
 
 EMSCRIPTEN_KEEPALIVE
 uintptr_t emu_camera_frame_data(void) {
-    return camera_input_ready ? (uintptr_t)camera_input_frame : (uintptr_t)0;
+    if (!machine_ready || !machine.camera_sensor) return (uintptr_t)0;
+    return (uintptr_t)s5l_mt9d112_host_frame(machine.camera_sensor);
 }
 
 EMSCRIPTEN_KEEPALIVE
 unsigned emu_camera_frame_sequence(void) {
-    return camera_input_sequence;
+    if (!machine_ready || !machine.camera_sensor) return 0u;
+    uint64_t sequence = s5l_mt9d112_host_frame_sequence(machine.camera_sensor);
+    return sequence > UINT_MAX ? UINT_MAX : (unsigned)sequence;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int emu_camera_output_active(void) {
+    return machine_ready && machine.camera_sensor &&
+           s5l_mt9d112_output_active(machine.camera_sensor) ? 1 : 0;
 }
