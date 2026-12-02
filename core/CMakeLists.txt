@@ -17,6 +17,7 @@ add_library(emucore STATIC
     src/soc/clcd.c
     src/soc/tvout.c
     src/soc/i2c.c
+    src/soc/clock.c
     src/soc/mt9d112.c
     src/soc/pcf50635.c
     src/soc/wm8991.c
