@@ -58,7 +58,7 @@ See the [service tools](tools/legacy_services/README.md) and
 3. **Audio and video:** original system sounds (such as the lock click) now play through the modeled I2S clock, FIFO, and DMA.
    iPod music and YouTube playback have not been verified yet, and sound stutters when the emulator runs slower than real time.
    Genuine video playback remains unfinished.
-4. **Photos and Camera:** the browser now has an explicit webcam permission flow and streams 320 × 240 RGBA frames at 24 fps through the worker into a transient WebAssembly camera-source buffer. The original guest camera sensor/controller driver and Camera Roll capture path are not connected yet; camera preview and saved media still need that guest-side work.
+4. **Photos and Camera:** the M68 board now exposes a Micron MT9D112 sensor model on I²C1 at 0x3c, including its 16-bit register protocol, model ID and saved register state. The browser webcam source delivers 320 × 240 RGBA frames at 24 fps into a host-side WASM buffer, but the S5L8900 CIF receiver, actual guest pixel/DMA path, and Camera Roll capture path are not connected yet. The unmodified Camera app therefore remains unverified and does not yet receive webcam frames.
    An isolated importer supplies images, but broader photo workflows still fail or lack tests.
 5. **Phone and Text:** complete simulated call and message workflows through the original apps.
    The baseband device is not ready.
