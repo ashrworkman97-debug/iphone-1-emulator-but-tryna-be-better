@@ -236,6 +236,52 @@ static void test_sparse_persistence_is_transactional(void) {
     remove(path);
 }
 
+static void test_sparse_memory_image_round_trip(void) {
+    nand_sparse_t source, restored;
+    CHECK(nand_sparse_init(&source, 64, 8, 4, 8));
+    CHECK(nand_sparse_init(&restored, 64, 8, 4, 8));
+    uint8_t data[64], spare[8], back[64], spare_back[8];
+    for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)(0x91u ^ i);
+    for (unsigned i = 0; i < sizeof spare; i++) spare[i] = (uint8_t)(0x61u + i);
+    CHECK(nand_sparse_program_page(&source, 9u, data, spare) == NAND_OK);
+    nand_sparse_mark_bad(&source, 7u);
+    uint64_t expected = nand_sparse_fingerprint(&source);
+
+    uint8_t *image = NULL;
+    size_t image_size = 0u;
+    CHECK(storage_encode_sparse_nand(&source, &image, &image_size) == STORAGE_OK,
+          "memory sparse NAND encode failed");
+    CHECK(image && image_size > sizeof data + sizeof spare,
+          "memory sparse NAND image was not returned");
+    CHECK(storage_decode_sparse_nand(&restored, image, image_size) == STORAGE_OK,
+          "memory sparse NAND decode failed");
+    CHECK(nand_sparse_fingerprint(&restored) == expected,
+          "memory sparse NAND fingerprint changed after decode");
+    CHECK(nand_sparse_read_page(&restored, 9u, back, spare_back) == NAND_OK,
+          "memory-decoded page could not be read");
+    CHECK(memcmp(back, data, sizeof data) == 0 &&
+          memcmp(spare_back, spare, sizeof spare) == 0,
+          "memory-decoded page or OOB differs");
+    CHECK(nand_sparse_is_bad(&restored, 7u),
+          "memory-decoded image lost its bad-block map");
+
+    /* Corruption and truncation are rejected without mutating the destination. */
+    uint64_t before = nand_sparse_fingerprint(&restored);
+    image[52] ^= 0x40u;
+    CHECK(storage_decode_sparse_nand(&restored, image, image_size) ==
+          STORAGE_ERR_CHECKSUM, "corrupt in-memory NAND image was accepted");
+    CHECK(nand_sparse_fingerprint(&restored) == before,
+          "failed in-memory NAND decode changed the live medium");
+    CHECK(storage_decode_sparse_nand(&restored, image, image_size - 1u) ==
+          STORAGE_ERR_TRUNCATED, "truncated in-memory NAND image was accepted");
+    CHECK(nand_sparse_fingerprint(&restored) == before,
+          "truncated image changed the live NAND");
+
+    free(image);
+    nand_sparse_free(&source);
+    nand_sparse_free(&restored);
+}
+
 static void test_hash_growth_and_collisions(void) {
     nand_sparse_t n;
     CHECK(nand_sparse_init(&n, 8, 0, 8, 64));
@@ -263,6 +309,7 @@ int main(void) {
     test_hash_growth_and_collisions();
     test_media_fingerprint_tracks_committed_content();
     test_sparse_persistence_round_trip();
+    test_sparse_memory_image_round_trip();
     test_sparse_persistence_is_transactional();
     printf("Sparse NAND: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
