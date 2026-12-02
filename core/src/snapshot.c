@@ -149,6 +149,7 @@ SNAP_SIZE_GUARD(s5l_usbotg_t,      4,     "snap_usbotg");
 SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
 SNAP_SIZE_GUARD(s5l_fmc_t,        2184,   "snap_fmc");
+SNAP_SIZE_GUARD(s5l_clock_t,       152,   "snap_clock");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -226,12 +227,13 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
 /* +8 bytes: M68's heap-owned camera sensor pointer is host wiring; its
  * register image is serialized by snap_mt9d112(), not by raw struct copy. */
-SNAP_SIZE_GUARD(s5l8900_t,         129952, "snap_mach");
+SNAP_SIZE_GUARD(s5l8900_t,         130104, "snap_mach");
 #endif
 
 #define SNAPSHOT_LEGACY_V39 39u
 #define SNAPSHOT_LEGACY_V46 46u
 #define SNAPSHOT_LEGACY_V47 47u
+#define SNAPSHOT_LEGACY_V48 48u
 #define SNAPSHOT_LEGACY_V45 45u
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1310,6 +1312,17 @@ static bool fmc_state_valid(const s5l_fmc_t *f) {
     return true;
 }
 
+static void snap_clock(sn_io_t *io, s5l_clock_t *clock) {
+    for (unsigned i = 0; i < S5L_CLOCK_WORDS; i++) F32(clock->regs[i]);
+    F64(clock->reads); F64(clock->writes);
+    F64(clock->unknown_reads); F64(clock->unknown_writes);
+    FA32(clock->unknown_off, S5L_CLOCK_UNKNOWN);
+    F32(clock->unknown_off_count);
+    if (sn_reading(io) && io->err == SNAP_OK &&
+        clock->unknown_off_count > S5L_CLOCK_UNKNOWN)
+        io->err = SNAP_ERR_CORRUPT;
+}
+
 static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
     F32(f->config); F32(f->control); F32(f->command); F32(f->address);
     F32(f->address_count); F32(f->data_count); F32(f->status);
@@ -1388,6 +1401,17 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
             s5l_mt9d112_reset(m->camera_sensor);
         }
     }
+
+    if (!sn_reading(io) || io->version >= 49u) {
+        snap_clock(io, &m->clock);
+    } else if (io->mode == SN_LOAD) {
+        /* Older snapshots have no clock1 state. Use the documented model's
+         * conservative all-gated reset assumption. */
+        s5l_clock_reset(&m->clock);
+    }
+    if (io->mode == SN_LOAD && m->camera_sensor)
+        s5l_mt9d112_clock_gates(m->camera_sensor,
+            m->clock.regs[S5L8900_CLOCK_CL2_GATES >> 2]);
 
     F64(m->unmapped_reads);
     F64(m->unmapped_writes);
@@ -1626,6 +1650,7 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
         else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V48 &&
                  version != SNAPSHOT_LEGACY_V47 &&
                  version != SNAPSHOT_LEGACY_V46 &&
                  version != SNAPSHOT_LEGACY_V45 &&
