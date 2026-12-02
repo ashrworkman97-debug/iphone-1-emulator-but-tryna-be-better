@@ -491,7 +491,10 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                 f->page_cursor = 0u;
             } else if (value == NAND_CMD_PROGRAM &&
                        fmc_state_has_id_source(f, nand) &&
-                       f->phase == S5L_FMC_PHASE_BANK_RESET) {
+                       (f->phase == S5L_FMC_PHASE_BANK_RESET ||
+                        (f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
+                         f->page_operation == S5L_FMC_OP_READ &&
+                         f->fifo_kind == S5L_FMC_FIFO_NONE))) {
                 f->page_valid = 0u;
                 f->page_first_transfer = 0u;
                 f->page_operation = S5L_FMC_OP_PROGRAM;
@@ -502,7 +505,10 @@ void s5l_fmc_write(s5l_fmc_t *f, nand_sparse_t *nand,
                 fmc_commit_program(f, nand);
             } else if (value == NAND_CMD_BLOCK_ERASE &&
                        fmc_state_has_id_source(f, nand) &&
-                       f->phase == S5L_FMC_PHASE_BANK_RESET) {
+                       (f->phase == S5L_FMC_PHASE_BANK_RESET ||
+                        (f->phase == S5L_FMC_PHASE_PAGE_READ_ARMED &&
+                         f->page_operation == S5L_FMC_OP_READ &&
+                         f->fifo_kind == S5L_FMC_FIFO_NONE))) {
                 f->page_valid = 0u;
                 f->page_first_transfer = 0u;
                 f->page_operation = S5L_FMC_OP_ERASE;
