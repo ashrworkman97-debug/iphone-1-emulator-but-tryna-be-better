@@ -75,10 +75,10 @@ bool nand_sparse_init(nand_sparse_t *n, uint32_t page_size,
     if (!page_size || !pages_per_block || !block_count) return false;
     uint64_t pages = (uint64_t)pages_per_block * block_count;
     uint64_t page_bytes = (uint64_t)page_size + spare_size;
-    if (pages > UINT32_MAX ||
-        (page_bytes && pages > UINT64_MAX / page_bytes)) return false;
-    uint64_t bytes = pages * page_bytes;
-    if (bytes > SIZE_MAX) return false;
+    /* Only one page is materialized at a time. Do not reject a multi-gigabyte
+     * geometry because its theoretical dense byte count exceeds size_t (that
+     * is precisely what sparse backing is meant to avoid on wasm32). */
+    if (pages > UINT32_MAX || page_bytes > SIZE_MAX) return false;
 
     n->bad = calloc(block_count, 1u);
     n->buckets = calloc(256u, sizeof *n->buckets);
