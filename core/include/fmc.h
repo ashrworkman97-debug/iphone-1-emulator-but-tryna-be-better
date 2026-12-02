@@ -48,6 +48,7 @@
 #define S5L_FMC_CONFIG_RESET        0x000779ffu
 #define S5L_FMC_CONFIG_BANK0        0x00077803u
 #define S5L_FMC_CONFIG_BANK1        0x00077805u
+#define S5L_FMC_CONFIG_DMA_ENABLE   0x00000400u
 #define S5L_FMC_NAND_ID             0x2555d5ecu
 #define S5L_FMC_ID_BYTES            4u
 #define S5L_FMC_READY_STATUS        0x40u
