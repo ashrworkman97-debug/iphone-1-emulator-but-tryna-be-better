@@ -106,22 +106,33 @@ That reference confirms the address packing, command sequence, ready bit
 is not a substitute for validating the exact iPhone1,1 1A543a driver.
 
 The PL080 engine can drain the FMC FIFO into guest DRAM and feed main/OOB bytes
-from guest DRAM into the write FIFO. Program-confirm commits the staged page via
-the raw NAND one-way bit-programming rules; erase-confirm erases the containing
-block. The native FMC tests exercise separate main/OOB DMA transfers, mid-write
-snapshot restore, program-confirm readback, and block-erase readback.
+from guest DRAM into the write FIFO. The tested transfer direction/flow settings
+are peripheral-to-memory for reads and memory-to-peripheral for writes. The S5L
+reference toggles `FMCTRL0_ENABLEDMA` (0x400) in the bank configuration around
+DMA, clears both FIFOs (0xC0) after data-out reads, and clears the read FIFO
+(0x80) after data-in writes. Program-confirm commits the staged page via the raw
+NAND one-way bit-programming rules; erase-confirm erases the containing block.
+The erase address uses `FMADDR0` with two address cycles and deliberately does
+not depend on a stale `FMADDR1` value. Program/erase status polling returns
+0x40 (ready) or 0x41 (fail) and the `READ (0x00)` command exits status mode.
+
+Native FMC tests cover separate main/OOB DMA transfers in both directions,
+in-flight program-buffer checkpoint restore, incomplete-program rejection,
+program-confirm readback, block-erase readback, stale-high-address handling,
+bad-block status, two-bank mapping, and media-identity mismatch on restore.
 FMC page address, bank, read/write FIFO progress, and the in-flight 2,112-byte
-program buffer are included in snapshot version 43. The sparse NAND pointer
-and committed flash contents remain host-owned and are not copied into CPU/device
-checkpoints.
+program buffer are included in snapshot version 45. The sparse NAND pointer
+and committed flash contents remain host-owned and are not copied into
+CPU/device checkpoints; snapshot GEOM carries NAND geometry and a content
+fingerprint and rejects a different live medium before restoring the CPU.
 
 This is a **raw NAND transaction path**, not a completed disk. It does not yet
 implement the 1A543a ECC engine, persistent sparse NAND backing, Apple VFL/FTL
-initialization, block-device publication, or a mounted filesystem. The command
-and transfer sequencing for page program and block erase follows the related
-S5L family protocol and still needs exact 1A543a validation. A full CMake run
-and an unchanged iPhone OS boot that exercises page read, program, and erase
-are still required before calling this path guest-validated.
+initialization, block-device publication, or a mounted filesystem. The page
+read/program/erase sequence and DMA configuration are derived from the related
+S5L family driver and still need exact validation against unchanged iPhone1,1
+1A543a execution. Full CMake/CTest and a guest boot through real page reads are
+not yet verified.
 
 ## Implementation gates
 
