@@ -1640,6 +1640,11 @@ void s5l8900_free(s5l8900_t *m) {
     m->mbx.edram = NULL;
     free(m->audio_ring);
     m->audio_ring = NULL;
+    if (m->camera_sensor) {
+        s5l_mt9d112_free(m->camera_sensor);
+        free(m->camera_sensor);
+        m->camera_sensor = NULL;
+    }
     if (m->nand) {
         nand_sparse_free(m->nand);
         free(m->nand);
