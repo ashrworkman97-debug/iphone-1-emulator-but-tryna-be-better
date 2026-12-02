@@ -4444,14 +4444,11 @@ typedef struct {
     const char *name;                 /* string literal; never owned */
 } s5l_window_t;
 
-/* Enough for every fixed device window plus every stub. The 22 is the length of
+/* Enough for every fixed device window plus every stub. The 23 is the length of
  * DEVICE_WINDOWS in core/src/soc/machine.c — nor, clcd, the three tv-out banks,
- * i2c0, i2c1, i2s0, i2s1, spi0, spi1, usb-otg, vic0, vic1, power, gpioic, gpio,
- * uart0, uart4, timer, dmac0, dmac1 — and there is no slack left in it, so a
- * new device model has to raise this number too. It was 13 until spi0 and spi1
- * stopped being stubs, 15 until the two halves of /arm-io/gpio did, 17 until
- * uart4 was decoded, 20 until the two I2S windows were, and 22 with the two
- * PL080 DMA controllers. */
+ * i2c0, i2c1, clock1, i2s0, i2s1, spi0, spi1, usb-otg, vic0, vic1, power,
+ * gpioic, gpio, uart0, uart4, timer, dmac0 and dmac1 — and there is no slack
+ * left in it, so a new device model has to raise this number too. */
 #define S5L_WINDOW_MAX (S5L_STUB_MAX + 23u)
 
 /*
