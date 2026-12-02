@@ -1,6 +1,7 @@
 import {track} from './analytics.js';
 import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, nandImageBytes, PROFILE_VERSION, LEGACY_PROFILE_VERSION} from './storage.js';
 import {stageIpa, listStagedIpas, getStagedIpa, removeStagedIpa} from './ipa-storage.js';
+import {WebcamCamera} from './camera.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('screen'), context = canvas.getContext('2d', {alpha:false});
@@ -11,6 +12,18 @@ let saving = false, liveSave = false, lastInput = 0, lastSave = 0, savedRecord =
 let serial = '', metrics = {}, captureMs = null, captureChunkMs = null, finalizeMs = null, startTime = 0;
 let preparingOffline = false;
 let audio = null, audioTime = 0;
+const webcam = new WebcamCamera($('camera-preview'), {
+  onFrame(buffer) {
+    if (!ready || !worker) return;
+    if (buffer) worker.postMessage({type:'camera-frame', buffer}, [buffer]);
+    else worker.postMessage({type:'camera-clear'});
+  },
+  onState(connected, message) {
+    $('camera-status').textContent = message;
+    $('camera-connect').disabled = !ready || connected;
+    $('camera-disconnect').disabled = !connected;
+  }
+});
 function setProgress(percent) {
   const progress = $('progress');
   progress.setAttribute('aria-valuenow', String(percent));
@@ -49,6 +62,9 @@ function controls() {
   $('recover').disabled = saving || !profileOwned;
   $('offline').disabled = !ready || preparingOffline || !('serviceWorker' in navigator);
   $('storage').disabled = !ready || saving;
+  $('camera-source').disabled = !ready || saving;
+  $('camera-connect').disabled = !ready || webcam.active;
+  $('camera-disconnect').disabled = !webcam.active;
   canvas.style.pointerEvents = ready && !paused ? '' : 'none';
 }
 function fail(error) {
@@ -58,6 +74,7 @@ function fail(error) {
   $('boot-loader').hidden = false;
   $('boot-loader').dataset.state = 'error';
   setStatus(describeError(error));
+  webcam.stop('The emulator stopped. Webcam permission was released.');
   worker?.terminate();
   worker = null;
   for (const req of pending.values()) req.reject(new Error(describeError(error)));
@@ -420,6 +437,34 @@ async function addIpaFile(file) {
   }
 }
 
+
+$('camera-source').addEventListener('click', () => {
+  const opening = $('camera-panel').hidden;
+  $('camera-panel').hidden = !opening;
+  $('camera-source').setAttribute('aria-expanded', String(opening));
+});
+$('camera-close').addEventListener('click', () => {
+  $('camera-panel').hidden = true;
+  $('camera-source').setAttribute('aria-expanded', 'false');
+});
+$('camera-connect').addEventListener('click', async () => {
+  if (!ready || webcam.active) return;
+  $('camera-connect').disabled = true;
+  $('camera-status').textContent = 'Waiting for browser camera permission…';
+  try {
+    await webcam.start();
+    track('webcam source connected');
+  } catch (error) {
+    $('camera-status').textContent = `Could not connect webcam: ${describeError(error)}`;
+    $('camera-connect').disabled = !ready;
+    track('webcam source failed', {error_type:error?.name || 'Error'});
+  }
+});
+$('camera-disconnect').addEventListener('click', () => {
+  webcam.stop();
+  track('webcam source disconnected');
+});
+
 $('storage').addEventListener('click', async () => {
   const opening = $('storage-panel').hidden;
   $('storage-panel').hidden = !opening;
@@ -625,7 +670,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { save(false); call('pause', {value:true}).catch(() => {}); }
   else call('pause', {value:paused}).catch(fail);
 });
-window.iphone = {get ready() { return ready; }, get paused() { return paused; },
+window.iphone = {get ready() { return ready; }, get paused() { return paused; }, get cameraConnected() { return webcam.active; },
   get metrics() { return {...metrics, captureMs, captureChunkMs, finalizeMs}; }, get profileOwned() { return profileOwned; },
   get savedAt() { return lastSave; }};
 try { profileOwned = await acquireProfile(); } catch { profileOwned = false; }
