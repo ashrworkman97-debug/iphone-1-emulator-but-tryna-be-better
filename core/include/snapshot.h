@@ -198,7 +198,8 @@
  * CPU/device checkpoint cannot be restored over different flash contents. */
 /* v45 records the NAND READ command needed to leave status after program/erase. */
 /* v46 appends the MT9D112 sensor register bank and in-flight I2C transfer state. */
-#define SNAPSHOT_VERSION   46u
+/* v47 saves the MT9D112's power, standby, reset and MCLK pin state. */
+#define SNAPSHOT_VERSION   47u
 
 typedef enum {
     SNAP_OK = 0,
