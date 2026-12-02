@@ -42,6 +42,7 @@ static const s5l_window_t DEVICE_WINDOWS[] = {
     { S5L8900_MBX_BASE,   S5L_MBX_APERTURE,   "mbx"   },
     { S5L8900_I2C0_BASE,  S5L8900_DEV_SIZE,   "i2c0"  },
     { S5L8900_I2C1_BASE,  S5L8900_DEV_SIZE,   "i2c1"  },
+    { S5L8900_CLOCK_BASE, S5L8900_DEV_SIZE,   "clock1" },
     /*
      * The two I2S windows. Decoded rather than stubbed for the same reason
      * uart4 is: run62's census shows zero traffic on either page, but "no
@@ -565,6 +566,8 @@ static uint32_t bus_read(void *ctx, uint32_t addr, unsigned bytes) {
         v = s5l_i2c_read(&m->i2c[0], addr - S5L8900_I2C0_BASE);
     } else if (mmio_word(addr, bytes, S5L8900_I2C1_BASE, S5L8900_DEV_SIZE)) {
         v = s5l_i2c_read(&m->i2c[1], addr - S5L8900_I2C1_BASE);
+    } else if (mmio_word(addr, bytes, S5L8900_CLOCK_BASE, S5L8900_DEV_SIZE)) {
+        v = s5l_clock_read(&m->clock, addr - S5L8900_CLOCK_BASE);
     } else if (mmio_data(addr, bytes, S5L8900_I2S0_BASE, S5L8900_DEV_SIZE)) {
         /* Word accesses only, as for the I2C controllers: the stock accessors
          * are a bare `ldr`/`str` of a 32-bit word at a byte offset. */
@@ -727,6 +730,14 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
     if (mmio_word(addr, bytes, S5L8900_I2C1_BASE, S5L8900_DEV_SIZE)) {
         note_device(m, addr, val, true);
         s5l_i2c_write(&m->i2c[1], addr - S5L8900_I2C1_BASE, val);
+        return;
+    }
+    if (mmio_word(addr, bytes, S5L8900_CLOCK_BASE, S5L8900_DEV_SIZE)) {
+        note_device(m, addr, val, true);
+        s5l_clock_write(&m->clock, addr - S5L8900_CLOCK_BASE, val);
+        if (m->camera_sensor)
+            s5l_mt9d112_clock_gates(m->camera_sensor,
+                m->clock.regs[S5L8900_CLOCK_CL2_GATES >> 2]);
         return;
     }
     if (mmio_data(addr, bytes, S5L8900_I2S0_BASE, S5L8900_DEV_SIZE)) {
@@ -1502,6 +1513,7 @@ bool s5l8900_init_soc(s5l8900_t *m, uint32_t ram_base, uint32_t ram_size) {
     for (unsigned i = 0; i < S5L8900_VIC_COUNT; i++) s5l_vic_reset(&m->vic[i]);
     s5l_timer_reset(&m->timer);
     s5l_power_reset(&m->power);
+    s5l_clock_reset(&m->clock);
     s5l_mbx_reset(&m->mbx);
     s5l_clcd_reset(&m->clcd);
     s5l_tvout_reset(&m->tvout, m->tb_hz);
