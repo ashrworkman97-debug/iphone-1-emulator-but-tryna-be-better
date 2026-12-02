@@ -139,7 +139,7 @@ SNAP_SIZE_GUARD(s5l_spi_t,         240,   "snap_spi");
 SNAP_SIZE_GUARD(s5l_gpioic_t,      224,   "snap_gpioic");
 /* The pin block is 4 KiB of page plus the host-side watch table, which is not
  * serialised — see snap_gpio(). */
-SNAP_SIZE_GUARD(s5l_gpio_t,        4192,  "snap_gpio");
+SNAP_SIZE_GUARD(s5l_gpio_t,        4216,  "snap_gpio");
 /* One held-button byte and three counters, padded to 8-byte alignment. */
 SNAP_SIZE_GUARD(s5l_buttons_t,     32,    "snap_buttons");
 SNAP_SIZE_GUARD(s5l_mtz2_t,        1600,  "snap_mtz2");
@@ -226,7 +226,7 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
 /* +8 bytes: M68's heap-owned camera sensor pointer is host wiring; its
  * register image is serialized by snap_mt9d112(), not by raw struct copy. */
-SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
+SNAP_SIZE_GUARD(s5l8900_t,         129952, "snap_mach");
 #endif
 
 #define SNAPSHOT_LEGACY_V39 39u
@@ -855,6 +855,18 @@ static void snap_mt9d112(sn_io_t *io, s5l_mt9d112_t *s) {
     F16(s->reg_addr);
     F8(s->address_high); F8(s->write_high); F8(s->byte_phase);
     FB(s->reading); FB(s->read_low); FB(s->pointer_valid);
+    if (!sn_reading(io) || io->version >= 47u) {
+        FB(s->power_on); FB(s->standby); FB(s->reset_released); FB(s->clock_enabled);
+        F64(s->power_edges); F64(s->standby_edges);
+        F64(s->reset_edges); F64(s->clock_changes);
+    } else if (io->mode == SN_LOAD) {
+        s->power_on = false;
+        s->standby = false;
+        s->reset_released = false;
+        s->clock_enabled = false;
+        s->power_edges = s->standby_edges = 0u;
+        s->reset_edges = s->clock_changes = 0u;
+    }
     F64(s->transactions); F64(s->bytes_written);
     F64(s->bytes_read); F64(s->ignored_writes);
     for (unsigned i = 0; i < MT9D112_REGISTER_WORDS; i++)
