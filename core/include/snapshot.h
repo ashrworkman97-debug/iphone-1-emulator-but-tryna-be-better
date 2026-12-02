@@ -194,7 +194,9 @@
 /* v42 records whether READ exits status mode for the current page or starts
  * the next page's address cycle after the prior data/OOB ranges are consumed. */
 /* v43 adds the in-flight FMC write buffer and NAND program/erase phases. */
-#define SNAPSHOT_VERSION   43u
+/* v44 records NAND geometry and committed-media fingerprint in GEOM so a
+ * CPU/device checkpoint cannot be restored over different flash contents. */
+#define SNAPSHOT_VERSION   44u
 
 typedef enum {
     SNAP_OK = 0,
