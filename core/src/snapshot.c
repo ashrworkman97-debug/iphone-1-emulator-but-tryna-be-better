@@ -225,8 +225,9 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
 /* The serialized FMC controller includes its in-flight 2,112-byte page
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
 SNAP_SIZE_GUARD(s5l8900_t,         129928, "snap_mach");
-#define SNAPSHOT_LEGACY_V39 39u
 #endif
+
+#define SNAPSHOT_LEGACY_V39 39u
 
 /* ---------------------------------------------------------------- the IO --- */
 
