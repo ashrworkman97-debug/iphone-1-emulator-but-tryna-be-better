@@ -43,6 +43,7 @@ void s5l_mt9d112_reset(s5l_mt9d112_t *sensor) {
     sensor->reset_released = false;
     sensor->clock_enabled = false;
     sensor->domain_on = false;
+    sensor->clock_gates_on = false;
     sensor->domain_changes = 0u;
     sensor->power_edges = 0u;
     sensor->standby_edges = 0u;
@@ -166,14 +167,21 @@ bool s5l_mt9d112_streaming(const s5l_mt9d112_t *sensor) {
  * power-on 0x605, standby 0xA01, reset 0xA02, MCLK function 0xA00. */
 bool s5l_mt9d112_ready(const s5l_mt9d112_t *sensor) {
     return sensor && sensor->regs && sensor->domain_on &&
-           sensor->power_on && !sensor->standby &&
-           sensor->reset_released && sensor->clock_enabled;
+           sensor->clock_gates_on && sensor->power_on &&
+           !sensor->standby && sensor->reset_released &&
+           sensor->clock_enabled;
 }
 
 void s5l_mt9d112_power_domain(s5l_mt9d112_t *sensor, bool enabled) {
     if (!sensor || sensor->domain_on == enabled) return;
     sensor->domain_on = enabled;
     sensor->domain_changes++;
+}
+
+void s5l_mt9d112_clock_gates(s5l_mt9d112_t *sensor, uint32_t cl2_gates) {
+    if (!sensor) return;
+    sensor->clock_gates_on =
+        (cl2_gates & MT9D112_CLOCK_GATE_MASK) == 0u;
 }
 
 void s5l_mt9d112_power_pin(void *ctx, bool level) {
