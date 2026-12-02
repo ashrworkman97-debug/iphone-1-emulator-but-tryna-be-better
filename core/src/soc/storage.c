@@ -218,6 +218,242 @@ storage_status_t storage_load_nand(nand_t *n, const char *path) {
     return st;
 }
 
+
+/* --------------------------------------------------------- sparse NAND --- */
+
+#define STORAGE_SPARSE_MAGIC   0x31534e56u /* "VNS1" */
+#define STORAGE_SPARSE_VERSION 1u
+#define STORAGE_SPARSE_HEADER_WORDS 10u
+
+static int compare_page_index(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a;
+    uint32_t y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+static bool sparse_write_hashed(FILE *f, const void *bytes, size_t length,
+                                uint64_t *hash) {
+    if (length && fwrite(bytes, 1, length, f) != length) return false;
+    *hash = hash_bytes(*hash, (const uint8_t *)bytes, length);
+    return true;
+}
+
+static bool sparse_read_hashed(FILE *f, void *bytes, size_t length,
+                               uint64_t *hash) {
+    if (length && fread(bytes, 1, length, f) != length) return false;
+    *hash = hash_bytes(*hash, (const uint8_t *)bytes, length);
+    return true;
+}
+
+static bool sparse_write_u32(FILE *f, uint32_t value, uint64_t *hash) {
+    uint8_t bytes[4] = {
+        (uint8_t)value, (uint8_t)(value >> 8),
+        (uint8_t)(value >> 16), (uint8_t)(value >> 24)
+    };
+    return sparse_write_hashed(f, bytes, sizeof bytes, hash);
+}
+
+static bool sparse_read_u32(FILE *f, uint32_t *value, uint64_t *hash) {
+    uint8_t bytes[4];
+    if (!sparse_read_hashed(f, bytes, sizeof bytes, hash)) return false;
+    *value = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+             ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+    return true;
+}
+
+storage_status_t storage_save_sparse_nand(const nand_sparse_t *n,
+                                          const char *path) {
+    if (!n || !n->buckets || !n->bad || !path)
+        return STORAGE_ERR_IO;
+    if (n->allocated_pages > UINT32_MAX) return STORAGE_ERR_FORMAT;
+
+    size_t page_count = nand_sparse_page_indices(n, NULL, 0u);
+    if (page_count != n->allocated_pages || page_count > UINT32_MAX ||
+        page_count > SIZE_MAX / sizeof(uint32_t))
+        return STORAGE_ERR_FORMAT;
+
+    uint32_t *indices = page_count
+        ? malloc(page_count * sizeof *indices) : NULL;
+    size_t page_bytes = (size_t)n->page_size + n->spare_size;
+    uint8_t *page = page_bytes ? malloc(page_bytes) : NULL;
+    if ((page_count && !indices) || (page_bytes && !page)) {
+        free(indices); free(page);
+        return STORAGE_ERR_NOMEM;
+    }
+
+    if (page_count &&
+        nand_sparse_page_indices(n, indices, page_count) != page_count) {
+        free(indices); free(page);
+        return STORAGE_ERR_FORMAT;
+    }
+    if (page_count > 1u)
+        qsort(indices, page_count, sizeof *indices, compare_page_index);
+
+    uint32_t bad_count = 0u;
+    for (uint32_t block = 0u; block < n->block_count; block++) {
+        if (n->bad[block] > 1u) {
+            free(indices); free(page);
+            return STORAGE_ERR_FORMAT;
+        }
+        if (n->bad[block]) bad_count++;
+    }
+
+    char *tmp = storage_temp_path(path, n);
+    if (!tmp) {
+        free(indices); free(page);
+        return STORAGE_ERR_NOMEM;
+    }
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        free(tmp); free(indices); free(page);
+        return STORAGE_ERR_IO;
+    }
+
+    uint32_t header[STORAGE_SPARSE_HEADER_WORDS] = {
+        STORAGE_SPARSE_MAGIC, STORAGE_SPARSE_VERSION,
+        n->page_size, n->spare_size, n->pages_per_block, n->block_count,
+        (uint32_t)page_count, bad_count, STORAGE_FLAG_CHECKSUM, 0u
+    };
+    bool ok = true;
+    for (unsigned i = 0u; i < STORAGE_SPARSE_HEADER_WORDS && ok; i++)
+        ok = wr32(f, header[i]);
+    uint64_t fingerprint = nand_sparse_fingerprint(n);
+    if (ok) ok = wr64(f, fingerprint);
+
+    uint64_t hash = STORAGE_FNV64_OFFSET;
+    for (size_t i = 0u; i < page_count && ok; i++) {
+        uint32_t index = indices[i];
+        if (index >= n->total_pages ||
+            (i && indices[i - 1u] >= index)) {
+            ok = false;
+            break;
+        }
+        ok = nand_sparse_read_page(n, index, page,
+                                   n->spare_size ? page + n->page_size : NULL)
+          == NAND_OK;
+        if (ok) ok = sparse_write_u32(f, index, &hash);
+        if (ok) ok = sparse_write_hashed(f, page, page_bytes, &hash);
+    }
+
+    for (uint32_t block = 0u; block < n->block_count && ok; block++)
+        if (n->bad[block]) ok = sparse_write_u32(f, block, &hash);
+    if (ok) ok = wr64(f, hash);
+
+    free(indices);
+    free(page);
+    return finish_atomic_save(f, tmp, path, ok);
+}
+
+storage_status_t storage_load_sparse_nand(nand_sparse_t *n,
+                                          const char *path) {
+    if (!n || !n->buckets || !n->bad || !path)
+        return STORAGE_ERR_IO;
+    FILE *f = fopen(path, "rb");
+    if (!f) return STORAGE_ERR_IO;
+
+    uint32_t header[STORAGE_SPARSE_HEADER_WORDS];
+    storage_status_t status = STORAGE_OK;
+    for (unsigned i = 0u; i < STORAGE_SPARSE_HEADER_WORDS; i++) {
+        if (!rd32(f, &header[i])) {
+            status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
+            break;
+        }
+    }
+
+    if (status == STORAGE_OK && header[0] != STORAGE_SPARSE_MAGIC)
+        status = STORAGE_ERR_FORMAT;
+    if (status == STORAGE_OK && header[1] != STORAGE_SPARSE_VERSION)
+        status = STORAGE_ERR_VERSION;
+    if (status == STORAGE_OK &&
+        (header[8] != STORAGE_FLAG_CHECKSUM || header[9] != 0u))
+        status = STORAGE_ERR_FORMAT;
+    if (status == STORAGE_OK &&
+        (header[2] != n->page_size || header[3] != n->spare_size ||
+         header[4] != n->pages_per_block || header[5] != n->block_count))
+        status = STORAGE_ERR_GEOMETRY;
+    if (status == STORAGE_OK &&
+        (header[6] > nand_sparse_total_pages(n) ||
+         header[7] > n->block_count))
+        status = STORAGE_ERR_FORMAT;
+
+    uint64_t expected_fingerprint = 0u;
+    if (status == STORAGE_OK && !rd64(f, &expected_fingerprint))
+        status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
+
+    nand_sparse_t loaded;
+    memset(&loaded, 0, sizeof loaded);
+    if (status == STORAGE_OK &&
+        !nand_sparse_init(&loaded, header[2], header[3],
+                          header[4], header[5]))
+        status = STORAGE_ERR_NOMEM;
+
+    size_t page_bytes = (size_t)n->page_size + n->spare_size;
+    uint8_t *page = status == STORAGE_OK && page_bytes
+                  ? malloc(page_bytes) : NULL;
+    if (status == STORAGE_OK && page_bytes && !page)
+        status = STORAGE_ERR_NOMEM;
+
+    uint64_t hash = STORAGE_FNV64_OFFSET;
+    uint32_t previous_index = 0u;
+    for (uint32_t i = 0u; i < header[6] && status == STORAGE_OK; i++) {
+        uint32_t index = 0u;
+        if (!sparse_read_u32(f, &index, &hash) ||
+            !sparse_read_hashed(f, page, page_bytes, &hash)) {
+            status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
+            break;
+        }
+        if (index >= loaded.total_pages ||
+            (i && index <= previous_index)) {
+            status = STORAGE_ERR_FORMAT;
+            break;
+        }
+        previous_index = index;
+        size_t before = nand_sparse_allocated_pages(&loaded);
+        nand_status_t st = nand_sparse_program_page(
+            &loaded, index, page,
+            loaded.spare_size ? page + loaded.page_size : NULL);
+        if (st == NAND_ERR_NOMEM) status = STORAGE_ERR_NOMEM;
+        else if (st != NAND_OK) status = STORAGE_ERR_FORMAT;
+        else if (nand_sparse_allocated_pages(&loaded) != before + 1u)
+            status = STORAGE_ERR_FORMAT; /* reject duplicate/all-erased records */
+    }
+
+    uint32_t previous_bad = 0u;
+    for (uint32_t i = 0u; i < header[7] && status == STORAGE_OK; i++) {
+        uint32_t block = 0u;
+        if (!sparse_read_u32(f, &block, &hash)) {
+            status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
+            break;
+        }
+        if (block >= loaded.block_count || (i && block <= previous_bad)) {
+            status = STORAGE_ERR_FORMAT;
+            break;
+        }
+        previous_bad = block;
+        nand_sparse_mark_bad(&loaded, block);
+    }
+
+    uint64_t recorded_hash = 0u;
+    if (status == STORAGE_OK && !rd64(f, &recorded_hash))
+        status = ferror(f) ? STORAGE_ERR_IO : STORAGE_ERR_TRUNCATED;
+    if (status == STORAGE_OK && hash != recorded_hash)
+        status = STORAGE_ERR_CHECKSUM;
+    if (status == STORAGE_OK &&
+        nand_sparse_fingerprint(&loaded) != expected_fingerprint)
+        status = STORAGE_ERR_CHECKSUM;
+    if (status == STORAGE_OK) status = require_eof(f);
+    if (fclose(f) != 0 && status == STORAGE_OK) status = STORAGE_ERR_IO;
+    free(page);
+
+    if (status == STORAGE_OK) {
+        nand_sparse_free(n);
+        *n = loaded;
+        memset(&loaded, 0, sizeof loaded);
+    }
+    nand_sparse_free(&loaded);
+    return status;
+}
+
 /* --------------------------------------------------------------- NOR ---- */
 
 #define STORAGE_NOR_MAGIC 0x524f4e56u   /* "VNOR" */
