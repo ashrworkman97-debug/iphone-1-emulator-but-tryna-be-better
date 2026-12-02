@@ -130,6 +130,13 @@ async function start(recovery = null) {
   worker.onerror = event => fail(new Error(event.message || 'Emulator worker failed'));
   worker.onmessage = ({data:message}) => {
     if (message.type === 'audio') playAudio(message.rate, message.buffer);
+    else if (message.type === 'camera-sensor-state') {
+      if (webcam.active) {
+        $('camera-status').textContent = message.active
+          ? 'Webcam frames are feeding the powered MT9D112 sensor in parallel-stream mode. The S5L8900 CIF receiver and Camera Roll path are still unfinished.'
+          : 'Webcam connected. Frames are stored by the MT9D112 sensor; iPhone OS has not enabled parallel sensor streaming yet.';
+      }
+    }
     else if (message.type === 'frame') {
       pixels.data.set(new Uint8Array(message.buffer));
       context.putImageData(pixels, 0, 0);
