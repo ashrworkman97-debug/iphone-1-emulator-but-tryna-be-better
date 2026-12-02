@@ -1437,11 +1437,12 @@ unsigned s5l_gpioic_cascade(unsigned group);
  * model that watched group*32+4 for stores would therefore never have fired
  * once in an entire boot.
  *
- * The multi-touch controller's `function-reset` (0x0606, group 6 bit 6,
- * active low) and /arm-io/spi1's `function-spi_cs0` (0x1800, group 24 bit 0)
- * are the two pins wired here, and a device watches them through
- * s5l_gpio_watch() so that it sees the EDGE: a reset is a pulse, and polling
- * the level afterwards finds the pin already back where it started.
+ * The multi-touch controller's `function-reset` (0x0606), /arm-io/spi1's
+ * `function-spi_cs0` (0x1800), and the M68 camera's power/standby/reset
+ * signals are watched here. A device watches a pin through s5l_gpio_watch()
+ * so that it sees the EDGE: a reset is a pulse, and polling the level
+ * afterwards finds the pin already back where it started. The camera's MCLK
+ * alternate-function selection is observed at the GPIO FSEL write boundary.
  *
  * No direction, pull or drive-strength behaviour is modelled, and a function
  * nibble that is not a driven output changes no pin — it is stored in the fsel
@@ -2115,6 +2116,12 @@ bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 #define MT9D112_RESET_DEFAULT     0x0248u
 #define MT9D112_PARALLEL_ENABLE   0x0080u
 #define MT9D112_STREAM_ENABLE     0x0004u
+
+#define MT9D112_GPIO_MCLK       0x0a00u
+#define MT9D112_GPIO_STANDBY   0x0a01u
+#define MT9D112_GPIO_RESET     0x0a02u
+#define MT9D112_GPIO_POWER_ON  0x0605u
+#define MT9D112_MCLK_FUNCTION  1u
 
 typedef struct {
     uint16_t *regs;             /* 32K 16-bit register words, host allocation */
