@@ -68,6 +68,15 @@ storage_status_t storage_save_sparse_nand(const nand_sparse_t *n,
 storage_status_t storage_load_sparse_nand(nand_sparse_t *n,
                                           const char *path);
 
+/* In-memory sparse image transport for browser IndexedDB and backup export.
+ * The returned buffer is owned by the caller and must be freed with free().
+ * Decode validates completely before replacing the destination medium. */
+storage_status_t storage_encode_sparse_nand(const nand_sparse_t *n,
+                                            uint8_t **out, size_t *out_size);
+storage_status_t storage_decode_sparse_nand(nand_sparse_t *n,
+                                            const uint8_t *bytes,
+                                            size_t length);
+
 /*
  * NOR persistence. An untethered jailbreak on this SoC (24kpwn) persists its
  * payload in NOR, so flash changes must survive a relaunch just as NAND
