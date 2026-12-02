@@ -180,10 +180,18 @@ static void test_sparse_persistence_round_trip(void) {
             CHECK(false, "first page data differs after sparse restore");
             break;
         }
+        if (data_b[i] != (uint8_t)(0x30u ^ i)) {
+            CHECK(false, "second page data differs after sparse restore");
+            break;
+        }
     }
     for (unsigned i = 0; i < sizeof spare_a; i++) {
         if (spare_a[i] != (uint8_t)(0xe0u + i)) {
             CHECK(false, "first page OOB differs after sparse restore");
+            break;
+        }
+        if (spare_b[i] != (uint8_t)(0x70u ^ i)) {
+            CHECK(false, "second page OOB differs after sparse restore");
             break;
         }
     }
@@ -210,7 +218,7 @@ static void test_sparse_persistence_is_transactional(void) {
     CHECK(storage_save_sparse_nand(&source, path) == STORAGE_OK,
           "could not save sparse corruption fixture");
     /* 48-byte header + 8-byte media fingerprint + 4-byte page index. */
-    CHECK(flip_byte(path, 60L), "could not corrupt sparse page payload");
+    CHECK(flip_byte(path, 52L), "could not corrupt sparse page payload");
     CHECK(storage_load_sparse_nand(&target, path) == STORAGE_ERR_CHECKSUM,
           "corrupted sparse page image was accepted");
     CHECK(nand_sparse_fingerprint(&target) == target_before,
