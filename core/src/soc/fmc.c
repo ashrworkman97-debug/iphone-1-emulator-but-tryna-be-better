@@ -194,7 +194,7 @@ static void fmc_start_erase_address(s5l_fmc_t *f,
                                     const nand_sparse_t *nand) {
     uint32_t bank_pages = pages_per_bank(nand);
     if (!bank_pages || f->selected_bank >= FMC_BANK_COUNT ||
-        f->address_count != 2u || (f->address1 & 0xffu) != 0u) {
+        f->address_count != 2u) {
         f->rejected++;
         f->control = 0u;
         return;
