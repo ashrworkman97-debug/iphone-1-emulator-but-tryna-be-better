@@ -95,7 +95,7 @@ async function runCase(approveRestore) {
     } else {
       assert.deepEqual(first, {checkpointBytes:4,nandBytes:4},
         'Approve must pass the paired checkpoint and NAND image together');
-      assert.equal(await page.locator('#status').textContent(), '');
+      assert.match(await page.locator('#boot-label').textContent(), /snapshot machine layout/);
       await page.getByRole('button',{name:'Start fresh (keep saved snapshot)'}).waitFor({state:'visible'});
       await page.locator('#start-fresh').click();
       await page.waitForFunction(() => window.iphone?.ready);
