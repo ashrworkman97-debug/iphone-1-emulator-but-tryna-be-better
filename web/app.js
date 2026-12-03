@@ -62,6 +62,7 @@ function controls() {
   $('recover').disabled = saving || !profileOwned;
   $('offline').disabled = !ready || preparingOffline || !('serviceWorker' in navigator);
   $('storage').disabled = !ready || saving;
+  $('nand-export').disabled = !ready || saving;
   $('camera-source').disabled = !ready || saving;
   $('camera-connect').disabled = !ready || webcam.busy;
   $('camera-disconnect').disabled = !webcam.busy;
@@ -485,6 +486,22 @@ $('storage').addEventListener('click', async () => {
     try { await refreshIpaShelf(); }
     catch (error) { $('ipa-status').textContent = `Browser storage is unavailable: ${describeError(error)}`; }
   }
+});
+$('nand-export').addEventListener('click', async () => {
+  if (!ready || saving) return;
+  saving = true; controls();
+  try {
+    setStatus('Reading the iPhone NAND image…');
+    const {nandBuffer} = await capture();
+    if (!(nandBuffer instanceof ArrayBuffer) || !nandBuffer.byteLength)
+      throw new Error('The emulator returned an empty NAND image.');
+    download(new Blob([nandBuffer], {type:'application/octet-stream'}),
+      `iphone-nand-${new Date().toISOString().slice(0,10)}.bin`);
+    track('raw NAND exported', {bytes:nandBuffer.byteLength});
+    setStatus(`Raw NAND image downloaded (${formatStorageBytes(nandBuffer.byteLength)}).`);
+  } catch (error) {
+    setStatus(`NAND export failed: ${describeError(error)}`);
+  } finally { saving = false; controls(); }
 });
 $('storage-close').addEventListener('click', () => {
   $('storage-panel').hidden = true;
