@@ -22,6 +22,13 @@ async function jitEvidence(stage) {
 try {
   await page.goto(process.env.BASE_URL||'http://localhost:8080');
   await page.waitForFunction(()=>window.iphone?.ready,{}, {timeout:40000});
+  check('emulator controls are visible after boot', await page.locator('.companion').isVisible());
+  check('storage control is visible and enabled', await page.locator('#storage').isVisible() && await page.locator('#storage').isEnabled());
+  await page.locator('#storage').click();
+  check('storage panel opens', await page.locator('#storage-panel').isVisible());
+  check('user-friendly IPA drop zone is visible', await page.locator('#ipa-dropzone').isVisible());
+  await page.locator('#storage-close').click();
+
   if (process.env.FIXTURE_SNAPSHOT) {
     report.fixture = process.env.FIXTURE_SNAPSHOT;
     await page.locator('#import').setInputFiles(report.fixture);
