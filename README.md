@@ -130,28 +130,47 @@ Source copies of these firmware objects remain in `web/firmware/`.
 
 ## Native macOS app
 
-The Catalina/Intel release is a self-contained .app. It includes a full
-machine checkpoint of the original iPhone OS 1.0 installation and the native
-emulator executable. It does not contain or launch the browser frontend.
-The first launch restores that checkpoint; subsequent launches restore the
-last saved phone. Save files are stored in the macOS application-support folder.
+The Catalina/Intel release is a self-contained native .app. It runs the C
+emulator core in SDL2, displays the guest's actual 320 x 480 LCD inside an
+iPhone-style metal/glass chassis, and includes clickable Home, sleep, volume,
+and silent-mode controls. The guest display is not a web page or a WebKit view.
+
+The window has always-visible Storage and Camera panels:
+
+- **User Friendly Storage** accepts dragged or selected .ipa files and stores
+  them in the app's Application Support folder. This is a staging shelf only:
+  the current native build does not yet install packages into the guest OS.
+- **Full Access Storage** exports the emulated sparse NAND image and opens the
+  app data folder. It does not claim to provide guest-filesystem browsing.
+- **Camera Source** asks macOS for camera permission only after Connect Webcam
+  is pressed. It sends 320 x 240 frames into the emulated MT9D112 camera sensor.
+  The guest CIF receiver and Camera Roll path are not connected yet, so this
+  does not claim that the original Camera app can take or save photos.
+
+The first launch restores the bundled full-machine OS 1.0 checkpoint;
+subsequent launches restore the last saved phone. Saves and staged IPA files
+are stored under the macOS application-support folder.
 
 | Action | Native macOS control |
 | --- | --- |
-| Touch the phone | Click and drag on the screen |
-| Home | Escape or H |
-| Sleep/hold button | P |
-| Volume up/down | Up / Down |
-| Silent/ring switch | R |
-| Save phone | F5 (also saves on exit) |
-| Restore last save | F9 |
-| Screenshot | F12 (BMP on Desktop) |
-| Pause/resume | Space |
+| Touchscreen | Click and drag inside the phone display |
+| Home | Click the round Home button, Escape, or H |
+| Sleep/wake | Click the top button or press P |
+| Volume up/down | Click the side buttons or press Up / Down |
+| Silent/ring switch | Click the side switch or press R |
+| Pause/resume | Storage panel or Space |
+| Save phone | Storage panel or F5 (also saves on exit) |
+| Restore last save | Storage panel or F9 |
+| Screenshot | Storage panel or F12 (BMP on Desktop) |
+| Stage an IPA | Drag it onto the window or use Choose IPA File |
+| Export raw NAND | Storage panel > Full Access |
+| Connect webcam | Camera panel > Connect Webcam |
 | Quit | Q or close the window |
 
-The window title reports emulated instruction speed and the current guest/host
-speed ratio. The app can run slower than the original phone on machines that
-cannot execute the guest quickly enough.
+Native touchscreen contacts are queued and released through the emulated
+controller protocol; a tap is not treated as a pair of instantaneous
+fire-and-forget register writes. The window title reports emulated instruction
+speed and the guest/host speed ratio.
 
 To build it from source, provide an SDL2 2.0.18-or-newer source tree and run:
 
@@ -163,7 +182,8 @@ cmake --build build --target iphone1_sdl --parallel 4
 
 The resources directory must contain the raw full-machine
 home_1A543a.snap checkpoint. The official macOS build packages that checkpoint
-inside the app.
+inside the app. The macOS build additionally links AVFoundation for its
+permission-gated host-camera bridge.
 
 ## Controls and saved data
 
