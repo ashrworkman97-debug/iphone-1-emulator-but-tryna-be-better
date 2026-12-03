@@ -30,6 +30,11 @@
 #define TOUCH_QUEUE_CAPACITY 64u
 #define UI_WIDTH 1280
 #define UI_HEIGHT 760
+#define UI_PHONE_X 24
+#define UI_PHONE_Y 22
+#define UI_SCREEN_RECT ((SDL_Rect){UI_PHONE_X + 30, UI_PHONE_Y + 105, 320, 480})
+#define UI_STORAGE_CARD ((SDL_Rect){440, 22, 390, 716})
+#define UI_CAMERA_CARD ((SDL_Rect){845, 22, 410, 716})
 
 typedef struct {
     s5l_mt_contact_t contacts[MTZ2_CONTACT_MAX];
@@ -361,6 +366,20 @@ static bool wait_for_button_ready(app_t *app, unsigned which) {
     return false;
 }
 
+static bool map_guest_screen_point(int x, int y, bool clamp,
+                                      uint16_t *guest_x, uint16_t *guest_y) {
+    SDL_Rect screen = UI_SCREEN_RECT;
+    if (!guest_x || !guest_y) return false;
+    if (!clamp && !ui_inside(screen,x,y)) return false;
+    if (x < screen.x) x = screen.x;
+    if (x >= screen.x + screen.w) x = screen.x + screen.w - 1;
+    if (y < screen.y) y = screen.y;
+    if (y >= screen.y + screen.h) y = screen.y + screen.h - 1;
+    *guest_x = (uint16_t)(x - screen.x);
+    *guest_y = (uint16_t)(y - screen.y);
+    return true;
+}
+
 static int self_test(const char *resources) {
     app_t app;
     char snapshot[PATH_MAX], nand[PATH_MAX], ppm[PATH_MAX];
@@ -425,41 +444,119 @@ static int self_test(const char *resources) {
     }
     printf("PASS genuine guest framebuffer scanout is active (%zu non-black pixels)\n", colored);
 
-    s5l_mt_contact_t contact = {1u, MTZ2_PHASE_TOUCHING, 160u, 315u, 255u, 8u, 8u};
-    if (!s5l8900_set_touch(&app.machine, &contact, 1u)) {
-        fprintf(stderr, "FAIL native touch-down was rejected\n");
+    uint16_t guest_x = 0u, guest_y = 0u;
+    if (!map_guest_screen_point(UI_SCREEN_RECT.x,UI_SCREEN_RECT.y,false,&guest_x,&guest_y) ||
+        guest_x != 0u || guest_y != 0u ||
+        !map_guest_screen_point(UI_SCREEN_RECT.x+319,UI_SCREEN_RECT.y+479,false,&guest_x,&guest_y) ||
+        guest_x != 319u || guest_y != 479u ||
+        map_guest_screen_point(UI_PHONE_X,UI_PHONE_Y,false,&guest_x,&guest_y)) {
+        fprintf(stderr, "FAIL phone bezel hit testing does not map the display to 320x480 guest coordinates\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
-    if (!s5l8900_set_touch(&app.machine, NULL, 0u)) {
-        fprintf(stderr, "FAIL native touch-up was rejected\n");
+
+    uint64_t touch_reads = app.machine.mtz1.frames_read;
+    touch_state_t contact_down = {0};
+    contact_down.count = 1u;
+    contact_down.contacts[0] = (s5l_mt_contact_t){
+        1u,MTZ2_PHASE_TOUCHING,160u,315u,255u,8u,8u
+    };
+    if (!enqueue_touch(&app,&contact_down)) {
+        fprintf(stderr, "FAIL native touchscreen make report was rejected\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
-    if (!press_button(&app, S5L_BUTTON_MENU)) {
-        fprintf(stderr, "FAIL native Home-button press was rejected by the GPIO model (%s)\\n",
-                app.status);
+    bool make_read = false;
+    for (unsigned attempt = 0u; attempt < 256u; attempt++) {
+        arm_status_t touch_status = ARM_OK;
+        (void)s5l8900_run(&app.machine,500000u,&touch_status);
+        if (touch_status != ARM_OK) break;
+        update_input_releases(&app);
+        if (app.machine.mtz1.frames_read > touch_reads) { make_read = true; break; }
+    }
+    if (!make_read) {
+        fprintf(stderr, "FAIL guest did not consume the queued touchscreen make report (queued=%llu read=%llu)\n",
+                (unsigned long long)app.machine.mtz1.frames_queued,
+                (unsigned long long)app.machine.mtz1.frames_read);
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+
+    touch_state_t contact_move = contact_down;
+    contact_move.contacts[0].x = 174u;
+    contact_move.contacts[0].y = 322u;
+    if (!enqueue_touch(&app,&contact_move)) {
+        fprintf(stderr, "FAIL native touchscreen motion report was rejected\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+    uint64_t move_target = app.machine.mtz1.frames_read + 1u;
+    for (unsigned attempt = 0u; attempt < 128u &&
+         app.machine.mtz1.frames_read < move_target; attempt++) {
+        arm_status_t touch_status = ARM_OK;
+        (void)s5l8900_run(&app.machine,500000u,&touch_status);
+        if (touch_status != ARM_OK) break;
+        update_input_releases(&app);
+    }
+    if (app.machine.mtz1.frames_read < move_target) {
+        fprintf(stderr, "FAIL guest did not consume the touchscreen motion report\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+
+    touch_state_t contact_up = {0};
+    if (!enqueue_touch(&app,&contact_up)) {
+        fprintf(stderr, "FAIL native touchscreen lift report was rejected\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
     for (unsigned attempt = 0u; attempt < 256u &&
+         (app.touch_queue_count || app.machine.mtz1.held_n ||
+          app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending); attempt++) {
+        arm_status_t touch_status = ARM_OK;
+        (void)s5l8900_run(&app.machine,500000u,&touch_status);
+        if (touch_status != ARM_OK) break;
+        update_input_releases(&app);
+    }
+    if (app.touch_queue_count || app.machine.mtz1.held_n ||
+        app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending) {
+        fprintf(stderr, "FAIL the guest did not consume the queued touchscreen lift report\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+
+    if (!press_button(&app,S5L_BUTTON_MENU)) {
+        fprintf(stderr, "FAIL native Home-button press was rejected by the GPIO model (%s)\n",
+                app.status);
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+    schedule_button_release(&app,S5L_BUTTON_MENU,false);
+    for (unsigned attempt = 0u; attempt < 256u &&
          app.button_release_pending[S5L_BUTTON_MENU]; attempt++) {
         arm_status_t button_status = ARM_OK;
-        (void)s5l8900_run(&app.machine, 500000u, &button_status);
+        (void)s5l8900_run(&app.machine,500000u,&button_status);
         if (button_status != ARM_OK) break;
         update_input_releases(&app);
     }
     if (app.button_release_pending[S5L_BUTTON_MENU] ||
-        s5l_buttons_held(&app.machine.buttons, S5L_BUTTON_MENU)) {
+        s5l_buttons_held(&app.machine.buttons,S5L_BUTTON_MENU)) {
         fprintf(stderr, "FAIL native Home-button press/release did not complete\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
-    printf("PASS native touchscreen and physical Home-button input accepted and released\n");
+    printf("PASS phone bezel hit-testing maps accurately to 320x480 guest coordinates\n");
+    printf("PASS guest consumed native touchscreen down, drag, and lift reports\n");
+    printf("PASS physical Home button press and release reached the GPIO model\n");
 
     if (!path_join(snapshot, sizeof snapshot, temp, "phone.snap") ||
         !path_join(nand, sizeof nand, temp, "phone.nand")) {
@@ -665,12 +762,6 @@ static void make_screenshot(app_t *app) {
              "Screenshot saved to your Desktop." : "Screenshot failed: %s",
              result == 0 ? "" : SDL_GetError());
 }
-
-#define UI_PHONE_X 24
-#define UI_PHONE_Y 22
-#define UI_SCREEN_RECT ((SDL_Rect){UI_PHONE_X + 30, UI_PHONE_Y + 105, 320, 480})
-#define UI_STORAGE_CARD ((SDL_Rect){440, 22, 390, 716})
-#define UI_CAMERA_CARD ((SDL_Rect){845, 22, 410, 716})
 
 static bool ui_point(SDL_Renderer *renderer, int wx, int wy, int *x, int *y) {
     float lx = 0.0f, ly = 0.0f;
