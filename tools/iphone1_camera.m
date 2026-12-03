@@ -23,10 +23,12 @@ static uint8_t g_latest[CAMERA_BYTES];
 static uint64_t g_sequence;
 static uint64_t g_delivered_sequence;
 static int g_state;
+static uint64_t g_generation;
 static char g_error[192];
 
-static void camera_error(const char *message) {
+static void camera_error_for_generation(uint64_t generation, const char *message) {
     @synchronized ([IPhone1CameraDelegate class]) {
+        if (generation != g_generation) return;
         snprintf(g_error, sizeof g_error, "%s", message ? message : "Camera error.");
         g_state = -1;
     }
@@ -81,18 +83,21 @@ static void camera_error(const char *message) {
 }
 @end
 
-static void configure_camera(void) {
+static void configure_camera(uint64_t generation) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
+            @synchronized ([IPhone1CameraDelegate class]) {
+                if (generation != g_generation || g_state != 1) return;
+            }
             AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
             if (!device) {
-                camera_error("No camera device is available.");
+                camera_error_for_generation(generation,"No camera device is available.");
                 return;
             }
             NSError *error = nil;
             AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&error];
             if (!input) {
-                camera_error(error.localizedDescription.UTF8String ?: "Could not open the camera.");
+                camera_error_for_generation(generation,error.localizedDescription.UTF8String ?: "Could not open the camera.");
                 return;
             }
             AVCaptureSession *session = [[AVCaptureSession alloc] init];
@@ -102,12 +107,12 @@ static void configure_camera(void) {
                 (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)
             };
             if (![session canSetSessionPreset:AVCaptureSessionPreset640x480]) {
-                camera_error("The camera does not support a 4:3 preview mode.");
+                camera_error_for_generation(generation,"The camera does not support a 4:3 preview mode.");
                 return;
             }
             session.sessionPreset = AVCaptureSessionPreset640x480;
             if (![session canAddInput:input] || ![session canAddOutput:output]) {
-                camera_error("The camera could not be attached to the capture session.");
+                camera_error_for_generation(generation,"The camera could not be attached to the capture session.");
                 return;
             }
             [session addInput:input];
@@ -116,44 +121,57 @@ static void configure_camera(void) {
             dispatch_queue_t queue = dispatch_queue_create("mobile.2007.iphoneos1.camera", DISPATCH_QUEUE_SERIAL);
             [output setSampleBufferDelegate:delegate queue:queue];
             @synchronized ([IPhone1CameraDelegate class]) {
+                if (generation != g_generation || g_state != 1) return;
                 g_session = session;
                 g_output = output;
                 g_delegate = delegate;
                 g_capture_queue = queue;
                 g_sequence = 0;
                 g_delivered_sequence = 0;
-                g_state = 2;
                 g_error[0] = '\0';
             }
             [session startRunning];
-            if (!session.isRunning) camera_error("The camera session did not start.");
+            BOOL shouldStop = NO;
+            @synchronized ([IPhone1CameraDelegate class]) {
+                if (generation != g_generation || g_session != session) {
+                    shouldStop = YES;
+                } else if (session.isRunning) {
+                    g_state = 2;
+                } else {
+                    snprintf(g_error,sizeof g_error,"%s","The camera session did not start.");
+                    g_state = -1;
+                }
+            }
+            if (shouldStop) [session stopRunning];
         }
     });
 }
 
 int iphone1_camera_start(void) {
     @autoreleasepool {
+        uint64_t generation;
         @synchronized ([IPhone1CameraDelegate class]) {
             if (g_state == 1 || g_state == 2) return 1;
+            generation = ++g_generation;
+            g_state = 1;
             g_error[0] = '\0';
         }
         AVAuthorizationStatus authorization =
             [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
         if (authorization == AVAuthorizationStatusDenied ||
             authorization == AVAuthorizationStatusRestricted) {
-            camera_error("Camera permission is denied. Enable it in System Settings > Privacy & Security > Camera.");
+            camera_error_for_generation(generation,
+                "Camera permission is denied. Enable it in System Settings > Privacy & Security > Camera.");
             return -1;
         }
         if (authorization == AVAuthorizationStatusNotDetermined) {
-            @synchronized ([IPhone1CameraDelegate class]) { g_state = 1; }
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
-                if (granted) configure_camera();
-                else camera_error("Camera permission was not granted.");
+                if (granted) configure_camera(generation);
+                else camera_error_for_generation(generation,"Camera permission was not granted.");
             }];
             return 1;
         }
-        @synchronized ([IPhone1CameraDelegate class]) { g_state = 1; }
-        configure_camera();
+        configure_camera(generation);
         return 1;
     }
 }
@@ -186,6 +204,7 @@ int iphone1_camera_read(uint8_t *rgba, size_t capacity) {
 void iphone1_camera_stop(void) {
     AVCaptureSession *session = nil;
     @synchronized ([IPhone1CameraDelegate class]) {
+        g_generation++;
         session = g_session;
         g_session = nil;
         g_output = nil;
