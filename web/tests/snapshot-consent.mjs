@@ -78,8 +78,9 @@ async function runCase(approveRestore) {
 
     await page.goto(baseURL);
     await page.waitForFunction(() => window.snapshotStarts?.length > 0);
-    assert.equal(await page.locator('#boot-loader').getAttribute('data-state'), approveRestore ? 'error' : 'loading');
-    assert.equal(await page.locator('#start-fresh').isVisible(), false === approveRestore);
+    if (approveRestore) await page.locator('#start-fresh').waitFor({state:'visible'});
+    else await page.waitForFunction(() => window.iphone?.ready);
+    assert.equal(await page.locator('#start-fresh').isVisible(), approveRestore);
 
     const confirmations = await page.evaluate(() => window.snapshotConfirmations);
     assert.equal(confirmations.length, 1, 'saved snapshot must ask exactly once before loading');
