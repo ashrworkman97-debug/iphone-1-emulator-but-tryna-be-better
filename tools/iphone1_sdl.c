@@ -3,6 +3,7 @@
 #include "storage.h"
 #include "iphone1_camera.h"
 #include "iphone1_guestfs.h"
+#include "iphone1_installer.h"
 
 #include <SDL.h>
 #include <dirent.h>
@@ -53,7 +54,6 @@ typedef struct {
     SDL_AudioDeviceID audio;
     char resources[PATH_MAX];
     char profile_dir[PATH_MAX];
-    char packages_dir[PATH_MAX];
     char home_snapshot[PATH_MAX];
     char current_generation[128];
     uint8_t *rgb;
@@ -934,7 +934,7 @@ static void handle_key(app_t *app, SDL_Keycode key, bool pressed, bool repeat) {
 }
 
 static void ui_mouse_action(app_t *app, int x, int y);
-static void stage_ipa_file(app_t *app, const char *source_path);
+static void install_ipa_file(app_t *app, const char *source_path);
 
 static void process_events(app_t *app) {
     SDL_Event event;
@@ -987,7 +987,7 @@ static void process_events(app_t *app) {
                 break;
             case SDL_DROPFILE:
                 if (event.drop.file) {
-                    stage_ipa_file(app, event.drop.file);
+                    install_ipa_file(app, event.drop.file);
                     SDL_free(event.drop.file);
                 }
                 break;
@@ -1215,19 +1215,6 @@ static void draw_panel_base(SDL_Renderer *r, SDL_Rect rect,
             (SDL_Color){121,129,137,255});
 }
 
-static unsigned count_packages(const char *directory) {
-    DIR *dir = opendir(directory);
-    if (!dir) return 0u;
-    unsigned count = 0u;
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        size_t n = strlen(entry->d_name);
-        if (n > 4u && strcasecmp(entry->d_name + n - 4u, ".ipa") == 0) count++;
-    }
-    closedir(dir);
-    return count;
-}
-
 static void draw_storage_panel(app_t *app) {
     SDL_Renderer *r = app->renderer;
     SDL_Rect card = UI_STORAGE_CARD;
@@ -1258,30 +1245,13 @@ static void draw_storage_panel(app_t *app) {
             SDL_RenderDrawLine(r, drop.x, py, drop.x, py + 6);
             SDL_RenderDrawLine(r, drop.x + drop.w - 1, py, drop.x + drop.w - 1, py + 6);
         }
-        ui_text(r, 526,240,"DROP AN IPA HERE",2,(SDL_Color){49,65,81,255});
-        ui_text(r, 522,267,"OR CHOOSE AN IPA FILE BELOW",1,(SDL_Color){117,128,140,255});
-        ui_button(r, (SDL_Rect){460,376,352,40}, "CHOOSE IPA FILE", false, true);
-        ui_button(r, (SDL_Rect){460,425,352,36}, "OPEN PACKAGES FOLDER", false, false);
-        ui_text(r, 461,477,"IPA FILES ARE STAGED IN MAC APP STORAGE.",1,(SDL_Color){94,103,112,255});
-        ui_text(r, 461,495,"THEY ARE NOT INSTALLED INTO THE PHONE.",1,(SDL_Color){94,103,112,255});
-        ui_text(r, 461,529,app->storage_message,1,(SDL_Color){65,103,139,255});
-        char count[64];
-        snprintf(count,sizeof count,"STAGED IPA PACKAGES: %u",count_packages(app->packages_dir));
-        ui_text(r,461,574,count,1,(SDL_Color){51,62,72,255});
-        DIR *dir = opendir(app->packages_dir);
-        if (dir) {
-            struct dirent *entry;
-            unsigned shown = 0;
-            while ((entry = readdir(dir)) != NULL && shown < 5u) {
-                size_t n = strlen(entry->d_name);
-                if (n <= 4u || strcasecmp(entry->d_name+n-4u,".ipa") != 0) continue;
-                char label[48];
-                snprintf(label,sizeof label,"%.38s",entry->d_name);
-                ui_text(r,461,600+(int)shown*21,label,1,(SDL_Color){75,84,93,255});
-                shown++;
-            }
-            closedir(dir);
-        }
+        ui_text(r, 536,240,"INSTALL AN IPA",2,(SDL_Color){49,65,81,255});
+        ui_text(r, 502,267,"COPY THE APP INTO THE IPHONE",1,(SDL_Color){117,128,140,255});
+        ui_button(r, (SDL_Rect){460,376,352,40}, "CHOOSE IPA & INSTALL", false, true);
+        ui_text(r,461,444,"DESTINATION: /APPLICATIONS ON THE PHONE",1,(SDL_Color){72,85,98,255});
+        ui_text(r,461,464,"WRITES TO THE GUEST HFSX ROOT VOLUME.",1,(SDL_Color){72,85,98,255});
+        ui_text_fit(r,461,514,app->storage_message,56u,(SDL_Color){65,103,139,255});
+        ui_text(r,461,575,"APPS MUST SUPPORT THE ORIGINAL ARMV6 IPHONE.",1,(SDL_Color){94,103,112,255});
     } else {
         SDL_Rect note = {460,198,352,165};
         ui_round_fill(r,note,9,(SDL_Color){246,247,249,255});
@@ -1293,7 +1263,7 @@ static void draw_storage_panel(app_t *app) {
         ui_button(r,(SDL_Rect){460,428,352,36},"OPEN APP DATA FOLDER",false,false);
         ui_button(r,(SDL_Rect){460,475,352,36},"EXPORT RAW NAND BACKUP (.BIN)",false,false);
         ui_text(r,461,526,"GUEST IMAGE IS A POINT-IN-TIME COPY.",1,(SDL_Color){94,103,112,255});
-        ui_text(r,461,544,"EDITING IT DOES NOT CHANGE THE PHONE.",1,(SDL_Color){94,103,112,255});
+        ui_text(r,461,544,"IPA INSTALLS WRITE TO THE LIVE RAM DISK.",1,(SDL_Color){94,103,112,255});
         ui_text_fit(r,461,588,app->storage_message,56u,(SDL_Color){65,103,139,255});
     }
 }
@@ -1350,29 +1320,8 @@ static void render(app_t *app) {
 }
 
 
-static bool copy_file_contents(const char *from_path, const char *to_path) {
-    FILE *from = fopen(from_path,"rb");
-    if (!from) return false;
-    FILE *to = fopen(to_path,"wb");
-    if (!to) { fclose(from); return false; }
-    uint8_t buffer[65536];
-    bool ok = true;
-    for (;;) {
-        size_t n = fread(buffer,1,sizeof buffer,from);
-        if (n && fwrite(buffer,1,n,to) != n) { ok = false; break; }
-        if (n < sizeof buffer) {
-            if (ferror(from)) ok = false;
-            break;
-        }
-    }
-    if (fclose(from) != 0) ok = false;
-    if (fclose(to) != 0) ok = false;
-    if (!ok) (void)remove(to_path);
-    return ok;
-}
-
-static void stage_ipa_file(app_t *app, const char *source_path) {
-    if (!source_path || !*source_path || !app->packages_dir[0]) return;
+static void install_ipa_file(app_t *app, const char *source_path) {
+    if (!source_path || !*source_path) return;
     const char *name = strrchr(source_path,'/');
     name = name ? name + 1 : source_path;
     size_t length = strlen(name);
@@ -1381,50 +1330,27 @@ static void stage_ipa_file(app_t *app, const char *source_path) {
                  "Choose a file ending in .ipa.");
         return;
     }
-    FILE *file = fopen(source_path,"rb");
-    if (!file) {
+    iphone1_guest_volume_t volume;
+    if (!iphone1_guest_volume_find(app->machine.ram,app->machine.ram_size,&volume)) {
         snprintf(app->storage_message,sizeof app->storage_message,
-                 "Could not read that file: %s",strerror(errno));
+                 "The running guest HFSX volume could not be located.");
         return;
     }
-    uint8_t sig[4] = {0};
-    bool valid = fread(sig,1,sizeof sig,file) == sizeof sig &&
-                 sig[0] == 'P' && sig[1] == 'K' &&
-                 ((sig[2] == 3u && sig[3] == 4u) ||
-                  (sig[2] == 5u && sig[3] == 6u) ||
-                  (sig[2] == 7u && sig[3] == 8u));
-    fclose(file);
-    if (!valid) {
-        snprintf(app->storage_message,sizeof app->storage_message,
-                 "That file is not a valid ZIP/IPA archive.");
+    char bundle[128], message[192];
+    if (!iphone1_installer_install_ipa(source_path,app->machine.ram,
+                                       app->machine.ram_size,&volume,
+                                       bundle,sizeof bundle,message,sizeof message)) {
+        snprintf(app->storage_message,sizeof app->storage_message,"%s",message);
         return;
     }
-
-    char safe_name[256], destination[PATH_MAX];
-    snprintf(safe_name,sizeof safe_name,"%.240s",name);
-    if (!path_join(destination,sizeof destination,app->packages_dir,safe_name)) {
-        snprintf(app->storage_message,sizeof app->storage_message,"IPA filename is too long.");
-        return;
-    }
-    unsigned suffix = 1u;
-    while (file_exists(destination) && suffix < 10000u) {
-        const char *extension = strrchr(safe_name,'.');
-        size_t stem = extension ? (size_t)(extension - safe_name) : strlen(safe_name);
-        char candidate[256];
-        int n = snprintf(candidate,sizeof candidate,"%.*s-%u.ipa",(int)stem,safe_name,suffix++);
-        if (n < 0 || (size_t)n >= sizeof candidate ||
-            !path_join(destination,sizeof destination,app->packages_dir,candidate)) {
-            snprintf(app->storage_message,sizeof app->storage_message,"Could not make a unique IPA filename.");
-            return;
-        }
-    }
-    if (!copy_file_contents(source_path,destination)) {
+    if (!save_checkpoint(app)) {
         snprintf(app->storage_message,sizeof app->storage_message,
-                 "Could not stage the IPA: %s",strerror(errno));
+                 "Installed %s, but saving the phone failed: %.75s",
+                 bundle,app->status);
         return;
     }
     snprintf(app->storage_message,sizeof app->storage_message,
-             "Saved %.100s. This stages it; it does not install it.",safe_name);
+             "Installed %s in /Applications. Phone state saved.",bundle);
 }
 
 static bool choose_ipa_file(char *path, size_t capacity) {
@@ -1557,12 +1483,9 @@ static void ui_mouse_action(app_t *app, int x, int y) {
     } else if (!app->storage_full_mode &&
                ui_inside((SDL_Rect){460,376,352,40},x,y)) {
         char path[PATH_MAX];
-        if (choose_ipa_file(path,sizeof path)) stage_ipa_file(app,path);
+        if (choose_ipa_file(path,sizeof path)) install_ipa_file(app,path);
         else snprintf(app->storage_message,sizeof app->storage_message,
                       "Choose cancelled. Drag an IPA onto this window instead.");
-    } else if (!app->storage_full_mode &&
-               ui_inside((SDL_Rect){460,425,352,36},x,y)) {
-        open_in_finder(app->packages_dir);
     } else if (app->storage_full_mode &&
                ui_inside((SDL_Rect){460,377,352,42},x,y)) {
         export_guest_volume_image(app);
@@ -1729,11 +1652,8 @@ static bool configure_paths(app_t *app, const char *resources) {
     int n = snprintf(app->profile_dir, sizeof app->profile_dir, "%s", pref);
     SDL_free(pref);
     if (n < 0 || n >= (int)sizeof app->profile_dir) return false;
-    if (!path_join(app->packages_dir,sizeof app->packages_dir,
-                   app->profile_dir,"Packages")) return false;
-    if (mkdir(app->packages_dir,0700) != 0 && errno != EEXIST) return false;
     snprintf(app->storage_message,sizeof app->storage_message,
-             "Ready. Drop an IPA here or choose a file.");
+             "Ready. Drop an IPA here to install it into the phone.");
     snprintf(app->camera_message,sizeof app->camera_message,
              "Not connected. Press Connect to request camera permission.");
     return true;
