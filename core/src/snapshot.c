@@ -1602,9 +1602,16 @@ static void snap_ram(sn_io_t *io, s5l8900_t *m) {
 /* Stub backing stores and their access counters. The identity of each window
  * was already checked in GEOM, so only contents travel here. */
 static void snap_stubs(sn_io_t *io, s5l8900_t *m) {
+    /* snap_measure() visits this section in a fresh SN_COUNT context, so the
+     * source count from snap_geom() is available only during actual reads.
+     * Current saves/counts always serialize the live stub list. */
+    const uint32_t source_stub_count =
+        sn_reading(io) ? io->source_stub_count : m->stub_count;
+    const bool legacy_clock_stub =
+        sn_reading(io) && io->legacy_clock_stub;
     unsigned live_index = 0;
-    for (unsigned i = 0; i < io->source_stub_count && io->err == SNAP_OK; i++) {
-        if (io->legacy_clock_stub && i == 0u) {
+    for (unsigned i = 0; i < source_stub_count && io->err == SNAP_OK; i++) {
+        if (legacy_clock_stub && i == 0u) {
             /* v39/v45-v48 saved the clock controller as the first 0x1000-byte
              * stub. Its state now belongs to snap_clock(), which deliberately
              * resets it when loading a pre-v49 snapshot. Consume the old
@@ -1633,7 +1640,8 @@ static void snap_stubs(sn_io_t *io, s5l8900_t *m) {
         }
         F64(s->reads); F64(s->writes); F64(s->oob);
     }
-    if (io->err == SNAP_OK && live_index != m->stub_count)
+    if (sn_reading(io) && io->err == SNAP_OK &&
+        live_index != m->stub_count)
         io->err = SNAP_ERR_GEOMETRY;
 }
 
