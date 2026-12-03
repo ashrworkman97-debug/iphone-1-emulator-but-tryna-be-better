@@ -322,7 +322,6 @@ static bool reload_checkpoint(app_t *app) {
     if (!load_generation(app, generation)) return false;
     release_restored_inputs(app);
     app->mouse_down = false;
-    app->touch_release_pending = false;
     snprintf(app->status, sizeof app->status, "Reloaded your saved iPhone.");
     return true;
 }
