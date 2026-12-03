@@ -1605,8 +1605,7 @@ bool s5l8900_init_soc(s5l8900_t *m, uint32_t ram_base, uint32_t ram_size) {
      */
     {
         static const struct { uint32_t base, size; const char *name; } STUBS[] = {
-            /* AppleS5L8900XClockController _ccBaseAddress. */
-            { S5L8900_CLOCK_BASE,  S5L8900_DEV_SIZE,   "clkrstgen" },
+            /* clock1 is a real model in DEVICE_WINDOWS above. */
             /* _miuBaseAddress, the clock controller's second reg range.
              * Offsets 0x008 and 0x404 are the ones actually touched. */
             { S5L8900_MIU_BASE,    S5L8900_DEV_SIZE,   "miu"       },
