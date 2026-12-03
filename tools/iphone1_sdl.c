@@ -172,8 +172,16 @@ static void release_restored_inputs(app_t *app) {
     (void)s5l8900_set_touch(&app->machine, NULL, 0u);
     for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
         if (which == S5L_BUTTON_RINGERAB) continue;
-        if (s5l_buttons_held(&app->machine.buttons, which))
-            (void)s5l8900_set_button(&app->machine, which, false);
+        if (s5l_buttons_held(&app->machine.buttons, which)) {
+            /* A checkpoint can preserve a held switch while its interrupt is
+             * pending. Queue the release and retry it as the guest services
+             * that edge; do not discard the held state on a refused transition. */
+            uint64_t minimum = (uint64_t)app->machine.tb_hz * BUTTON_HOLD_MS / 1000u;
+            app->button_down[which] = true;
+            app->button_release_pending[which] = true;
+            app->button_down_ticks[which] = app->machine.timer.ticks > minimum
+                ? app->machine.timer.ticks - minimum : 0u;
+        }
     }
     app->ringer_state = s5l_buttons_held(&app->machine.buttons, S5L_BUTTON_RINGERAB);
 }
@@ -304,6 +312,24 @@ static bool write_ppm(const char *path, const uint8_t *rgb) {
     return ok;
 }
 
+static void update_input_releases(app_t *app);
+static void press_button(app_t *app, unsigned which);
+
+static bool wait_for_button_ready(app_t *app, unsigned which) {
+    unsigned line = s5l_button_line(which);
+    unsigned group = line >> 5u;
+    uint32_t mask = 1u << (line & 31u);
+    for (unsigned attempt = 0u; attempt < 100u; attempt++) {
+        update_input_releases(app);
+        if ((app->machine.gpioic.en[group] & mask) &&
+            !s5l_gpioic_pending(&app->machine.gpioic, line)) return true;
+        arm_status_t status = ARM_OK;
+        (void)s5l8900_run(&app->machine, 500000u, &status);
+        if (status != ARM_OK) return false;
+    }
+    return false;
+}
+
 static int self_test(const char *resources) {
     app_t app;
     char snapshot[PATH_MAX], nand[PATH_MAX], ppm[PATH_MAX];
@@ -332,6 +358,16 @@ static int self_test(const char *resources) {
     if (!app.rgb) {
         fprintf(stderr, "FAIL could not allocate the native guest framebuffer\n");
         s5l8900_free(&app.machine);
+        return 2;
+    }
+    release_restored_inputs(&app);
+    if (!wait_for_button_ready(&app, S5L_BUTTON_MENU)) {
+        fprintf(stderr, "FAIL Home-button interrupt did not become ready (enabled=0x%08x pending=%d held=%d)\n",
+                app.machine.gpioic.en[1],
+                s5l_gpioic_pending(&app.machine.gpioic, S5L_BUTTON_MENU),
+                s5l_buttons_held(&app.machine.buttons, S5L_BUTTON_MENU));
+        s5l8900_free(&app.machine);
+        free(app.rgb);
         return 2;
     }
     printf("PASS native M68 hardware model initialized\n");
@@ -371,14 +407,22 @@ static int self_test(const char *resources) {
         free(app.rgb);
         return 2;
     }
-    if (!s5l8900_set_button(&app.machine, S5L_BUTTON_MENU, true) ||
-        !s5l8900_set_button(&app.machine, S5L_BUTTON_MENU, false)) {
-        fprintf(stderr, "FAIL native Home-button input was rejected\n");
+    press_button(&app, S5L_BUTTON_MENU);
+    for (unsigned attempt = 0u; attempt < 256u &&
+         app.button_release_pending[S5L_BUTTON_MENU]; attempt++) {
+        arm_status_t button_status = ARM_OK;
+        (void)s5l8900_run(&app.machine, 500000u, &button_status);
+        if (button_status != ARM_OK) break;
+        update_input_releases(&app);
+    }
+    if (app.button_release_pending[S5L_BUTTON_MENU] ||
+        s5l_buttons_held(&app.machine.buttons, S5L_BUTTON_MENU)) {
+        fprintf(stderr, "FAIL native Home-button press/release did not complete\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
-    printf("PASS native touchscreen and physical Home-button input accepted\n");
+    printf("PASS native touchscreen and physical Home-button input accepted and released\n");
 
     if (!path_join(snapshot, sizeof snapshot, temp, "phone.snap") ||
         !path_join(nand, sizeof nand, temp, "phone.nand")) {
@@ -463,10 +507,16 @@ static void release_all_inputs(app_t *app) {
     }
     for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
         if (which == S5L_BUTTON_RINGERAB) continue;
-        if (app->button_down[which] || s5l_buttons_held(&app->machine.buttons, which))
-            (void)s5l8900_set_button(&app->machine, which, false);
-        app->button_down[which] = false;
-        app->button_release_pending[which] = false;
+        if (app->button_down[which] || s5l_buttons_held(&app->machine.buttons, which)) {
+            uint64_t minimum = (uint64_t)app->machine.tb_hz * BUTTON_HOLD_MS / 1000u;
+            app->button_down[which] = true;
+            app->button_release_pending[which] = true;
+            app->button_down_ticks[which] = app->machine.timer.ticks > minimum
+                ? app->machine.timer.ticks - minimum : 0u;
+        } else {
+            app->button_down[which] = false;
+            app->button_release_pending[which] = false;
+        }
     }
 }
 
