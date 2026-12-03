@@ -758,7 +758,7 @@ static void test_stub_windows_round_trip(void) {
 static void test_legacy_clock_stub_snapshot_migrates(void) {
     const uint32_t TAG_MACH_TEST = 0x4843414du; /* "MACH" */
     const uint32_t TAG_GEOM_TEST = 0x4d4f4547u; /* "GEOM" */
-    const uint32_t TAG_STUB_TEST = 0x42455453u; /* "STUB" */
+    const uint32_t TAG_STUB_TEST = 0x42555553u; /* "STUB" */
     const size_t clock_state_bytes =
         S5L_CLOCK_WORDS * 4u + 4u * 8u +
         S5L_CLOCK_UNKNOWN * 4u + 4u;
