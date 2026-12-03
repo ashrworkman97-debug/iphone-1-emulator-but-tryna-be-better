@@ -1552,7 +1552,7 @@ static void start_audio(app_t *app) {
     wanted.samples = 1024u;
     app->audio = SDL_OpenAudioDevice(NULL,0,&wanted,NULL,0);
     if (app->audio) SDL_PauseAudioDevice(app->audio,0);
-    else fprintf(stderr,"Audio output unavailable: %s\\n",SDL_GetError());
+    else fprintf(stderr,"Audio output unavailable: %s\n",SDL_GetError());
 }
 
 static char *default_resources_path(void) {
