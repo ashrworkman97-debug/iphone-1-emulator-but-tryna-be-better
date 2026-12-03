@@ -134,6 +134,200 @@ static bool read_volume_copy(uint8_t *ram, size_t ram_size,
     return true;
 }
 
+
+typedef struct {
+    bool enabled;
+    uint64_t info_offset;
+    size_t info_size;
+    uint64_t journal_offset;
+    size_t journal_size;
+    uint8_t *info_block;
+    uint8_t *journal;
+} guest_journal_backup_t;
+
+static uint32_t read_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint64_t read_be64(const uint8_t *p)
+{
+    return ((uint64_t)read_be32(p) << 32) | read_be32(p + 4);
+}
+
+static bool file_read_at(FILE *file, uint64_t offset, void *data, size_t size)
+{
+    if (offset > (uint64_t)INT64_MAX ||
+        fseeko(file, (off_t)offset, SEEK_SET) != 0) return false;
+    return fread(data, 1u, size, file) == size;
+}
+
+static bool file_write_at(FILE *file, uint64_t offset,
+                          const void *data, size_t size)
+{
+    if (offset > (uint64_t)INT64_MAX ||
+        fseeko(file, (off_t)offset, SEEK_SET) != 0) return false;
+    return fwrite(data, 1u, size, file) == size;
+}
+
+static void journal_backup_dispose(guest_journal_backup_t *backup)
+{
+    if (!backup) return;
+    free(backup->info_block);
+    free(backup->journal);
+    memset(backup, 0, sizeof *backup);
+}
+
+/* hdiutil's HFS mount can rewrite the journal header for 512-byte host
+ * sectors. iPhone OS 1 expects the original 2048-byte journal geometry, so
+ * preserve the guest's clean journal and put it back after detaching. */
+static bool journal_backup_capture(const char *image,
+                                   guest_journal_backup_t *backup,
+                                   char *error, size_t error_capacity)
+{
+    FILE *file = NULL;
+    struct stat st;
+    uint8_t volume_header[512], journal_header[32];
+    uint32_t attributes, block_size, info_block_number;
+    uint64_t image_size;
+    bool ok = false;
+
+    memset(backup, 0, sizeof *backup);
+    file = fopen(image, "rb");
+    if (!file || fstat(fileno(file), &st) != 0 || st.st_size < 0) {
+        snprintf(error, error_capacity, "Could not inspect the guest HFS journal: %s",
+                 strerror(errno));
+        goto done;
+    }
+    image_size = (uint64_t)st.st_size;
+    if (image_size < 1536u || !file_read_at(file, 1024u,
+                                            volume_header, sizeof volume_header)) {
+        snprintf(error, error_capacity, "The guest HFS volume header is incomplete.");
+        goto done;
+    }
+    attributes = read_be32(volume_header + 4u);
+    if (!(attributes & 0x00002000u)) {
+        ok = true;
+        goto done;
+    }
+
+    block_size = read_be32(volume_header + 40u);
+    info_block_number = read_be32(volume_header + 12u);
+    if (block_size < 512u || block_size > 1024u * 1024u) {
+        snprintf(error, error_capacity, "The guest HFS journal has an invalid allocation-block size.");
+        goto done;
+    }
+    backup->info_offset = (uint64_t)info_block_number * block_size;
+    backup->info_size = block_size;
+    if (backup->info_offset > image_size ||
+        backup->info_size > image_size - backup->info_offset) {
+        snprintf(error, error_capacity, "The guest HFS journal-info block is outside the volume.");
+        goto done;
+    }
+    backup->info_block = (uint8_t *)malloc(backup->info_size);
+    if (!backup->info_block ||
+        !file_read_at(file, backup->info_offset, backup->info_block,
+                      backup->info_size)) {
+        snprintf(error, error_capacity, "Could not read the guest HFS journal-info block.");
+        goto done;
+    }
+
+    backup->journal_offset = read_be64(backup->info_block + 36u);
+    uint64_t journal_size = read_be64(backup->info_block + 44u);
+    if (journal_size < sizeof journal_header ||
+        journal_size > 256u * 1024u * 1024u ||
+        journal_size > (uint64_t)SIZE_MAX ||
+        backup->journal_offset > image_size ||
+        journal_size > image_size - backup->journal_offset) {
+        snprintf(error, error_capacity, "The guest HFS journal has invalid bounds or size.");
+        goto done;
+    }
+    backup->journal_size = (size_t)journal_size;
+    if (!file_read_at(file, backup->journal_offset,
+                      journal_header, sizeof journal_header)) {
+        snprintf(error, error_capacity, "Could not read the guest HFS journal header.");
+        goto done;
+    }
+    if (!(read_be32(backup->info_block) & 4u) &&
+        read_be64(journal_header + 8u) != read_be64(journal_header + 16u)) {
+        snprintf(error, error_capacity,
+                 "The iPhone filesystem journal is busy. Let the phone finish its disk activity and retry.");
+        goto done;
+    }
+
+    backup->journal = (uint8_t *)malloc(backup->journal_size);
+    if (!backup->journal ||
+        !file_read_at(file, backup->journal_offset, backup->journal,
+                      backup->journal_size)) {
+        snprintf(error, error_capacity, "Could not preserve the guest HFS journal.");
+        goto done;
+    }
+    backup->enabled = true;
+    ok = true;
+
+done:
+    if (file) fclose(file);
+    if (!ok) journal_backup_dispose(backup);
+    return ok;
+}
+
+static bool journal_backup_restore(const char *image,
+                                   const guest_journal_backup_t *backup,
+                                   char *error, size_t error_capacity)
+{
+    if (!backup || !backup->enabled) return true;
+    FILE *file = fopen(image, "r+b");
+    if (!file) {
+        snprintf(error, error_capacity, "Could not reopen the guest image to restore its journal: %s",
+                 strerror(errno));
+        return false;
+    }
+    bool ok = file_write_at(file, backup->info_offset,
+                            backup->info_block, backup->info_size) &&
+              file_write_at(file, backup->journal_offset,
+                            backup->journal, backup->journal_size) &&
+              fflush(file) == 0 && fsync(fileno(file)) == 0;
+    if (fclose(file) != 0) ok = false;
+    if (!ok)
+        snprintf(error, error_capacity, "Could not restore the original iPhone HFS journal.");
+    return ok;
+}
+
+static bool mark_bundle_executable(const char *app_path,
+                                   char *error, size_t error_capacity)
+{
+    char info[PATH_MAX], command_output[256], executable[PATH_MAX];
+    struct stat st;
+    if (!join_path(info, sizeof info, app_path, "Info.plist")) {
+        snprintf(error, error_capacity, "App Info.plist path is too long.");
+        return false;
+    }
+    char *const plist_args[] = {
+        "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleExecutable", info, NULL
+    };
+    if (!run_command(plist_args, command_output, sizeof command_output)) {
+        snprintf(error, error_capacity, "The app's Info.plist has no readable CFBundleExecutable.");
+        return false;
+    }
+    command_output[strcspn(command_output, "\r\n")] = '\0';
+    if (!command_output[0] || strchr(command_output, '/') ||
+        strchr(command_output, '\\') || !strcmp(command_output, ".") ||
+        !strcmp(command_output, "..") ||
+        !join_path(executable, sizeof executable, app_path, command_output) ||
+        stat(executable, &st) != 0 || !S_ISREG(st.st_mode)) {
+        snprintf(error, error_capacity, "The app's CFBundleExecutable is missing or invalid.");
+        return false;
+    }
+    if (chmod(executable, 0755) != 0) {
+        snprintf(error, error_capacity, "Could not mark the guest app executable: %s",
+                 strerror(errno));
+        return false;
+    }
+    return true;
+}
+
+
 static bool ends_with_app(const char *name)
 {
     size_t n = strlen(name);
@@ -190,9 +384,11 @@ bool iphone1_installer_install_ipa(const char *ipa_path,
     char image[PATH_MAX], extract[PATH_MAX], payload[PATH_MAX], mount[PATH_MAX];
     char output[2048], app_source[PATH_MAX], mounted_apps[PATH_MAX];
     char app_name[NAME_MAX + 1u], installed_app[PATH_MAX];
+    guest_journal_backup_t journal_backup;
     char *selected = NULL;
     unsigned app_count = 0u;
     bool attached = false, success = false;
+    memset(&journal_backup, 0, sizeof journal_backup);
 
     if (message && message_capacity) message[0] = '\0';
     if (bundle_name && bundle_capacity) bundle_name[0] = '\0';
@@ -270,8 +466,12 @@ bool iphone1_installer_install_ipa(const char *ipa_path,
         goto done;
     }
 
+    if (!journal_backup_capture(image, &journal_backup, message, message_capacity))
+        goto done;
+
     char *const attach_args[] = {"/usr/bin/hdiutil","attach",
-                                 "-nobrowse","-noverify","-owners","on",
+                                 "-imagekey","diskimage-class=CRawDiskImage",
+                                 "-nobrowse","-noverify","-owners","off",
                                  "-mountpoint",mount,image,NULL};
     if (!run_command(attach_args,output,sizeof output)) {
         snprintf(message,message_capacity,"Could not mount the guest HFSX volume: %.145s",
@@ -293,6 +493,27 @@ bool iphone1_installer_install_ipa(const char *ipa_path,
         snprintf(message,message_capacity,"Could not install the app into /Applications: %.140s",output);
         goto done;
     }
+    if (!mark_bundle_executable(installed_app, message, message_capacity))
+        goto done;
+
+    char *const clean_args[] = {"/usr/bin/dot_clean","-m",mounted_apps,NULL};
+    if (!run_command(clean_args,output,sizeof output)) {
+        snprintf(message,message_capacity,"Could not remove macOS metadata from the app bundle: %.120s",
+                 output[0] ? output : "dot_clean failed");
+        goto done;
+    }
+    static const char *host_junk[] = {
+        ".fseventsd", ".Spotlight-V100", ".Trashes",
+        ".TemporaryItems", ".DS_Store"
+    };
+    for (size_t i = 0; i < sizeof host_junk / sizeof host_junk[0]; i++) {
+        char junk_path[PATH_MAX];
+        if (!join_path(junk_path,sizeof junk_path,mount,host_junk[i])) {
+            snprintf(message,message_capacity,"Guest filesystem cleanup path is too long.");
+            goto done;
+        }
+        remove_tree(junk_path);
+    }
     snprintf(bundle_name,bundle_capacity,"%s",app_name);
 
     char *const detach_args[] = {"/usr/bin/hdiutil","detach",mount,NULL};
@@ -302,6 +523,8 @@ bool iphone1_installer_install_ipa(const char *ipa_path,
         goto done;
     }
     attached = false;
+    if (!journal_backup_restore(image, &journal_backup, message, message_capacity))
+        goto done;
     if (!read_volume_copy(guest_ram,guest_ram_size,volume,image)) {
         snprintf(message,message_capacity,"The installed image could not be copied back into guest RAM.");
         goto done;
@@ -314,6 +537,7 @@ done:
         char *const detach_force[] = {"/usr/bin/hdiutil","detach","-force",mount,NULL};
         (void)run_command(detach_force,output,sizeof output);
     }
+    journal_backup_dispose(&journal_backup);
     free(selected);
     if (temp_dir) remove_tree(temp_dir);
     return success;
