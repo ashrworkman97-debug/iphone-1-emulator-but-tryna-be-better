@@ -150,6 +150,7 @@ async function start(recovery = null) {
       setProgress(100);
       ready = true; paused = false; lastInput = performance.now();
       $('boot-loader').hidden = true;
+      document.querySelector('.companion').hidden = false;
       canvas.dataset.ready = 'true'; document.body.dataset.ready = 'true';
       $('progress').hidden = true;
       silent = Boolean(message.silent);
