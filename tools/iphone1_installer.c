@@ -496,7 +496,7 @@ bool iphone1_installer_install_ipa(const char *ipa_path,
     if (!mark_bundle_executable(installed_app, message, message_capacity))
         goto done;
 
-    char *const clean_args[] = {"/usr/bin/dot_clean","-m",mounted_apps,NULL};
+    char *const clean_args[] = {"/usr/sbin/dot_clean","-m",mounted_apps,NULL};
     if (!run_command(clean_args,output,sizeof output)) {
         snprintf(message,message_capacity,"Could not remove macOS metadata from the app bundle: %.120s",
                  output[0] ? output : "dot_clean failed");
