@@ -6,7 +6,7 @@ add_executable(iphone1 iphone1.c)
 target_link_libraries(iphone1 emucore)
 
 if(IPHONE1_SDL_TARGET)
-    add_executable(iphone1_sdl iphone1_sdl.c iphone1_camera.c iphone1_guestfs.c)
+    add_executable(iphone1_sdl iphone1_sdl.c iphone1_camera.c iphone1_guestfs.c iphone1_installer.c)
     target_compile_definitions(iphone1_sdl PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(iphone1_sdl PRIVATE emucore ${IPHONE1_SDL_TARGET})
     if(APPLE)
