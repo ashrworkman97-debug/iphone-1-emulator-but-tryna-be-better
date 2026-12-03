@@ -1,5 +1,5 @@
 import {track} from './analytics.js';
-import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, nandImageBytes, PROFILE_VERSION, LEGACY_PROFILE_VERSION} from './storage.js';
+import {acquireProfile, readCheckpoint, writeOwnedCheckpoint, clearCheckpoints, checkpointBytes, nandImageBytes, PROFILE_VERSION, LEGACY_PROFILE_VERSION, COMPATIBLE_PROFILE_VERSIONS} from './storage.js';
 import {stageIpa, listStagedIpas, getStagedIpa, removeStagedIpa} from './ipa-storage.js';
 import {WebcamCamera} from './camera.js';
 
@@ -9,6 +9,7 @@ const pixels = context.createImageData(320, 480);
 const contacts = new Map(), keys = new Map(), pending = new Map();
 let worker, sequence = 0, ready = false, paused = false, profileOwned = false;
 let saving = false, liveSave = false, lastInput = 0, lastSave = 0, savedRecord = null, silent = false;
+let startupRestoreRequested = false;
 let serial = '', metrics = {}, captureMs = null, captureChunkMs = null, finalizeMs = null, startTime = 0;
 let preparingOffline = false;
 let audio = null, audioTime = 0;
@@ -83,6 +84,8 @@ function fail(error) {
   $('progress').hidden = true;
   $('retry').hidden = false; $('retry').disabled = false;
   $('recover').hidden = !savedRecord;
+  $('start-fresh').hidden = !startupRestoreRequested;
+  $('start-fresh').disabled = !startupRestoreRequested;
   controls();
 }
 function showRunning() {
@@ -100,12 +103,16 @@ function releaseInputs() {
   document.querySelectorAll('.pressed').forEach(button => button.classList.remove('pressed'));
   return ready ? call('release') : Promise.resolve();
 }
-async function start(recovery = null) {
-  track('emulator started', {recovery:Boolean(recovery)});
+async function start(recovery = null, options = {}) {
+  const skipSavedRestore = Boolean(options.skipSavedRestore);
+  startupRestoreRequested = false;
+  track('emulator started', {recovery:Boolean(recovery), skip_saved_restore:skipSavedRestore});
   webcam.stop('The emulator is restarting. Webcam permission was released.');
   ready = false; paused = false;
   $('boot-loader').hidden = false;
   $('boot-loader').dataset.state = 'loading';
+  $('start-fresh').hidden = true;
+  $('start-fresh').disabled = true;
   worker?.terminate();
   for (const req of pending.values()) req.reject(new Error('Phone restarted'));
   pending.clear(); contacts.clear(); keys.clear();
@@ -113,14 +120,36 @@ async function start(recovery = null) {
   controls(); $('progress').hidden = false; $('retry').hidden = true; $('recover').hidden = true;
   setProgress(0);
   setStatus('Downloading iPhone OS…');
+  let checkpoint = null, nandImage = null;
+  savedRecord = null;
   try {
-    savedRecord = recovery || await readCheckpoint();
-    if (savedRecord && savedRecord.version !== PROFILE_VERSION &&
-        savedRecord.version !== LEGACY_PROFILE_VERSION)
-      throw new Error('This save needs a different emulator version. Export it before resetting.');
-    lastSave = savedRecord?.savedAt || 0;
+    const candidate = recovery || await readCheckpoint();
+    savedRecord = candidate;
+    if (candidate) {
+      const savedWhen = candidate.savedAt
+        ? new Date(candidate.savedAt).toLocaleString()
+        : 'an earlier session';
+      const shouldRestore = !skipSavedRestore && window.confirm(
+        `A saved iPhone snapshot is available from ${savedWhen}.\n\nLoad that saved session? Choose Cancel to boot a fresh iPhone. Your saved snapshot will be kept.`
+      );
+      if (shouldRestore) {
+        startupRestoreRequested = true;
+        if (!COMPATIBLE_PROFILE_VERSIONS.includes(candidate.version))
+          throw new Error('This saved snapshot is from an incompatible emulator version. It has not been changed. Choose “Start fresh” to boot without loading it.');
+        checkpoint = await checkpointBytes(candidate);
+        nandImage = await nandImageBytes(candidate);
+        if (candidate.version !== LEGACY_PROFILE_VERSION && !nandImage)
+          throw new Error('This saved phone is missing its paired NAND image. The saved snapshot has been kept. Choose “Start fresh” to boot without it.');
+        lastSave = candidate.savedAt || 0;
+      } else {
+        lastSave = 0;
+        if (!skipSavedRestore) track('saved snapshot restore declined');
+      }
+    } else {
+      lastSave = 0;
+    }
   } catch (error) {
-    if (savedRecord) { fail(error); return; }
+    if (startupRestoreRequested) { fail(error); return; }
     profileOwned = false;
   }
   const workerURL = new URL('./emu-worker.js', import.meta.url);
@@ -157,8 +186,9 @@ async function start(recovery = null) {
       silent = Boolean(message.silent);
       document.querySelector('[data-toggle]').setAttribute('aria-pressed', String(silent));
       controls(); showRunning();
-      track('emulator ready', {startup_ms:Math.round(performance.now() - startTime), restored:Boolean(savedRecord)});
-      window.dispatchEvent(new CustomEvent('iphone-ready', {detail:{startupMs:performance.now() - startTime}}));
+      track('emulator ready', {startup_ms:Math.round(performance.now() - startTime), restored:Boolean(message.restored)});
+      startupRestoreRequested = false;
+      window.dispatchEvent(new CustomEvent('iphone-ready', {detail:{startupMs:performance.now() - startTime, restored:Boolean(message.restored)}}));
     } else if (message.type === 'reply') {
       const req = pending.get(message.id); pending.delete(message.id);
       if (req) message.error ? req.reject(new Error(message.error)) : req.resolve(message);
@@ -176,10 +206,6 @@ async function start(recovery = null) {
   };
   startTime = performance.now();
   try {
-    const checkpoint = savedRecord ? await checkpointBytes(savedRecord) : null;
-    const nandImage = savedRecord ? await nandImageBytes(savedRecord) : null;
-    if (savedRecord?.version === PROFILE_VERSION && !nandImage)
-      throw new Error('This phone save is missing its paired NAND image.');
     const transfer = [];
     if (checkpoint) transfer.push(checkpoint);
     if (nandImage) transfer.push(nandImage);
@@ -660,6 +686,13 @@ $('import').addEventListener('change', async event => {
     }
     const parsed = parseBackup(fileBuffer);
     const buffer = parsed.snapshot, nandBuffer = parsed.nandImage;
+    const approved = window.confirm(
+      `Load the snapshot in “${file.name}”? This will replace the iPhone currently running. The current session will be backed up first.`
+    );
+    if (!approved) {
+      setStatus('Import cancelled. Your running iPhone was not changed.');
+      return;
+    }
     await releaseInputs();
     const current = await capture();
     await writeOwnedCheckpoint(current.buffer, current.nandBuffer);
@@ -682,8 +715,15 @@ $('reset').addEventListener('click', async () => {
   catch (error) { fail(error); }
   finally { saving = false; controls(); }
 });
-$('retry').addEventListener('click', () => { track('emulator retry requested'); start().catch(fail);
-window.addEventListener('pagehide', () => webcam.stop('Page closed. Webcam permission was released.'), {once:true}); });
+$('retry').addEventListener('click', () => {
+  track('emulator retry requested');
+  start().catch(fail);
+});
+$('start-fresh').addEventListener('click', () => {
+  track('saved snapshot bypassed after restore failure');
+  start(null, {skipSavedRestore:true}).catch(fail);
+});
+window.addEventListener('pagehide', () => webcam.stop('Page closed. Webcam permission was released.'), {once:true});
 $('recover').addEventListener('click', async () => {
   try {
     const previous = await readCheckpoint('previous');
