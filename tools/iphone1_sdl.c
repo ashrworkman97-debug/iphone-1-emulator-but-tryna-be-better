@@ -17,6 +17,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -415,6 +416,53 @@ static bool map_guest_screen_point(int x, int y, bool clamp,
     return true;
 }
 
+static bool write_test_file(const char *path, const char *contents, mode_t mode) {
+    FILE *file = fopen(path,"wb");
+    if (!file) return false;
+    size_t length = strlen(contents);
+    bool ok = fwrite(contents,1,length,file) == length;
+    if (fclose(file) != 0) ok = false;
+    if (ok && chmod(path,mode) != 0) ok = false;
+    return ok;
+}
+
+static bool create_test_ipa(const char *temp_dir, char *ipa_path, size_t capacity) {
+    char work[PATH_MAX], payload[PATH_MAX], app[PATH_MAX];
+    char info[PATH_MAX], executable[PATH_MAX];
+    if (!path_join(work,sizeof work,temp_dir,"ipa-test") ||
+        !path_join(payload,sizeof payload,work,"Payload") ||
+        !path_join(app,sizeof app,payload,"NativeProbe.app") ||
+        !path_join(info,sizeof info,app,"Info.plist") ||
+        !path_join(executable,sizeof executable,app,"NativeProbe") ||
+        !path_join(ipa_path,capacity,temp_dir,"NativeProbe.ipa")) return false;
+    if (mkdir(work,0700) != 0 || mkdir(payload,0700) != 0 ||
+        mkdir(app,0700) != 0) return false;
+    static const char plist[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
+        "<plist version=\"1.0\"><dict>"
+        "<key>CFBundleIdentifier</key><string>test.nativeprobe</string>"
+        "<key>CFBundleExecutable</key><string>NativeProbe</string>"
+        "<key>CFBundleName</key><string>NativeProbe</string>"
+        "<key>CFBundlePackageType</key><string>APPL</string>"
+        "</dict></plist>";
+    if (!write_test_file(info,plist,0644) ||
+        !write_test_file(executable,"native IPA install self-test\n",0755)) return false;
+    pid_t child = fork();
+    if (child < 0) return false;
+    if (child == 0) {
+        execl("/usr/bin/ditto","ditto","-c","-k","--sequesterRsrc",
+              "--keepParent",payload,ipa_path,(char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(child,&status,0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static int self_test(const char *resources) {
     app_t app;
     char snapshot[PATH_MAX], nand[PATH_MAX], ppm[PATH_MAX];
@@ -459,6 +507,24 @@ static int self_test(const char *resources) {
     printf("PASS actual guest HFSX root volume exported (%zu MiB from RAM offset 0x%zx)\n",
            guest_volume.size / (1024u * 1024u), guest_volume.offset);
     (void)remove(guest_volume_path);
+    char test_ipa[PATH_MAX], installed_bundle[128], install_message[192];
+    iphone1_guest_volume_t verified_volume;
+    if (!create_test_ipa(temp,test_ipa,sizeof test_ipa) ||
+        !iphone1_installer_install_ipa(test_ipa,app.machine.ram,app.machine.ram_size,
+                                       &guest_volume,installed_bundle,sizeof installed_bundle,
+                                       install_message,sizeof install_message) ||
+        strcmp(installed_bundle,"NativeProbe.app") != 0 ||
+        !strstr(install_message,"/Applications") ||
+        !iphone1_guest_volume_find(app.machine.ram,app.machine.ram_size,&verified_volume) ||
+        verified_volume.offset != guest_volume.offset ||
+        verified_volume.size != guest_volume.size) {
+        fprintf(stderr,"FAIL real IPA installation into guest /Applications: %s\n",
+                install_message[0] ? install_message : "installer did not preserve the guest volume");
+        s5l8900_free(&app.machine);
+        return 2;
+    }
+    printf("PASS IPA bundle installed into guest /Applications and written back to RAM (%s)\n",
+           installed_bundle);
     app.rgb = (uint8_t *)malloc(RGB_BYTES);
     if (!app.rgb) {
         fprintf(stderr, "FAIL could not allocate the native guest framebuffer\n");
@@ -1153,7 +1219,7 @@ static void draw_phone(app_t *app) {
     const SDL_Color silver = {180,186,189,255};
     const SDL_Color dark = {9,11,14,255};
     SDL_Rect body = {UI_PHONE_X, UI_PHONE_Y, 380, 716};
-    SDL_Rect glass = {UI_PHONE_X + 9, UI_PHONE_Y + 8, 362, 700};
+    SDL_Rect glass = {UI_PHONE_X + 5, UI_PHONE_Y + 5, 370, 706};
     SDL_Rect bezel = {UI_PHONE_X + 27, UI_PHONE_Y + 102, 326, 486};
     SDL_Rect screen = UI_SCREEN_RECT;
 
@@ -1161,8 +1227,10 @@ static void draw_phone(app_t *app) {
                   48, (SDL_Color){25,29,33,65});
     ui_round_fill(r, body, 48, silver);
     ui_outline(r, body, (SDL_Color){87,94,99,255});
-    ui_round_fill(r, glass, 42, dark);
-    ui_outline(r, glass, (SDL_Color){35,39,43,255});
+    ui_round_fill(r, glass, 45, dark);
+    ui_outline(r, glass, (SDL_Color){58,64,69,255});
+    SDL_Rect inner_glass = {glass.x + 2, glass.y + 2, glass.w - 4, glass.h - 4};
+    ui_outline(r, inner_glass, (SDL_Color){8,10,13,255});
     ui_round_fill(r, bezel, 4, (SDL_Color){0,0,0,255});
     ui_outline(r, bezel, (SDL_Color){34,39,44,255});
 
@@ -1174,13 +1242,11 @@ static void draw_phone(app_t *app) {
     else
         ui_fill(r, screen, (SDL_Color){0,0,0,255});
 
-    ui_round_fill(r, (SDL_Rect){UI_PHONE_X + 147, UI_PHONE_Y + 52, 86, 10},
-                  5, (SDL_Color){3,4,5,255});
-    for (int i = 0; i < 5; i++) {
-        SDL_SetRenderDrawColor(r, 45,48,52,255);
-        SDL_RenderDrawLine(r, UI_PHONE_X + 155, UI_PHONE_Y + 54 + i,
-                           UI_PHONE_X + 225, UI_PHONE_Y + 54 + i);
-    }
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X + 151, UI_PHONE_Y + 53, 78, 7},
+                  3, (SDL_Color){3,4,5,255});
+    SDL_SetRenderDrawColor(r, 45,48,52,255);
+    SDL_RenderDrawLine(r, UI_PHONE_X + 157, UI_PHONE_Y + 54,
+                       UI_PHONE_X + 223, UI_PHONE_Y + 54);
     ui_circle(r, UI_PHONE_X + 116, UI_PHONE_Y + 57, 6,
               (SDL_Color){12,16,20,255}, false);
     ui_circle(r, UI_PHONE_X + 116, UI_PHONE_Y + 57, 6,
