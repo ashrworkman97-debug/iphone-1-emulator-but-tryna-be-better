@@ -5,7 +5,7 @@
 #include <string.h>
 
 static int pass, fail;
-#define CHECK(x, ...) do { if (x) pass++; else { fail++; printf("FAIL %s:%d: %s\\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECK(x, ...) do { if (x) pass++; else { fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
 
 static void test_erased_is_implicit(void) {
     nand_sparse_t n;
