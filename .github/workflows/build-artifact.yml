@@ -49,13 +49,6 @@ jobs:
           emcmake cmake -S . -B web/build -DIPHONE1_WEB=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build web/build --parallel 3
           node web/smoke.mjs
-      - name: Test the Mac app's local HTTP server
-        run: |
-          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
-            -framework Cocoa -framework WebKit -framework Network \
-            macos/LocalHTTPServer.swift macos/tests/LocalHTTPServerTests.swift \
-            -o /tmp/iphone1-local-http-server-tests
-          /tmp/iphone1-local-http-server-tests "$PWD/web"
       - name: Assemble native macOS application bundle
         run: |
           APP="dist/iPhone OS 1.0.app"
@@ -82,7 +75,14 @@ jobs:
           </dict></plist>
           PLIST
           codesign --force --deep --sign - "$APP"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/iphone-os1-macos-catalina-intel.zip
+      - name: Boot the packaged Mac app and verify persistent origin
+        run: |
+          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
+            -framework Cocoa -framework WebKit -framework Network \
+            macos/LocalHTTPServer.swift macos/tests/LocalHTTPServerTests.swift \
+            -o /tmp/iphone1-local-http-server-tests
+          /tmp/iphone1-local-http-server-tests "$PWD/dist/iPhone OS 1.0.app/Contents/Resources/WebRoot"
+          ditto -c -k --sequesterRsrc --keepParent "dist/iPhone OS 1.0.app" dist/iphone-os1-macos-catalina-intel.zip
       - name: Upload graphical macOS app
         uses: actions/upload-artifact@v4
         with:
