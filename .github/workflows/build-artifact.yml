@@ -1,0 +1,65 @@
+name: Build downloadable iPhone OS 1.0 emulator
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native C build and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Compile native emulator and tests
+        run: cmake --build build --parallel 2
+      - name: Run native test suite
+        run: ctest --test-dir build --output-on-failure
+      - name: Upload native Linux emulator
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone1-native-linux-x86_64
+          path: build/tools/iphone1
+          if-no-files-found: error
+          retention-days: 14
+
+  web:
+    name: WebAssembly browser build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install JavaScript build dependencies
+        run: npm ci
+      - name: Run browser-side unit tests
+        run: npm run test:unit
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.16'
+      - name: Configure WebAssembly build
+        run: emcmake cmake -S . -B web/build -DIPHONE1_WEB=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Compile WebAssembly emulator and regenerate JIT/offline assets
+        run: cmake --build web/build --parallel 2
+      - name: Run WebAssembly startup smoke test
+        run: node web/smoke.mjs
+      - name: Package complete browser site
+        run: |
+          tar -czf iphone-os1-web-build.tar.gz \
+            --exclude='./build' \
+            --exclude='./tests' \
+            -C web .
+      - name: Upload complete browser build
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-os1-web-build
+          path: iphone-os1-web-build.tar.gz
+          if-no-files-found: error
+          retention-days: 14
