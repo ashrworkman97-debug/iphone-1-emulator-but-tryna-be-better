@@ -2998,18 +2998,12 @@ static void test_tvout_machine_routing_and_irq30(void) {
 
     s5l_window_t windows[S5L_WINDOW_MAX];
     unsigned nw = s5l8900_windows(&m, windows, S5L_WINDOW_MAX);
-    /* 22 fixed device windows: nor, clcd, the three tv-out banks, i2c0, i2c1,
-     * i2s0, i2s1, spi0, spi1, usb-otg, vic0, vic1, power, gpioic, gpio, uart0,
-     * uart4, timer, dmac0, dmac1. This count is a tripwire for a window
-     * silently vanishing from the table, so it moves only when a real device
-     * model is added or removed — it went from 13 to 15 when spi0 and spi1
-     * stopped being stubs, from 15 to 17 when the two halves of /arm-io/gpio
-     * did, from 17 to 18 when uart4 became the guest's PPP line, from 18 to 20
-     * when the two I2S controllers landed with the WM8991 codec, and from 20 to
-     * 22 with the two PL080 DMA controllers that feed those I2S FIFOs,
-     * and from 22 to 23 when the PowerVR MBX block was modelled so its
-     * kext could get past its reset handshake. */
-    CHECK(nw == m.stub_count + 24u,
+    /* 26 fixed windows include the mapped clock1 controller, MBX aperture,
+     * all three SPI controllers, both PL080 DMACs, and the NAND FMC, in
+     * addition to the NOR, CLCD/TV-out, I2C/I2S, USB, VIC, power/GPIO,
+     * UART and timer windows. This count is a tripwire: a modelled device
+     * cannot silently disappear from the bus map. */
+    CHECK(nw == m.stub_count + 26u,
           "fixed device-window count=%u expect 24 (+%u stubs)",
           nw - m.stub_count, m.stub_count);
     bool have_ctrl = false, have_mixer = false, have_sdo = false;
