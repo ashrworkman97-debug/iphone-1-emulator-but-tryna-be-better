@@ -52,10 +52,10 @@ jobs:
       - name: Test the Mac app's local HTTP server
         run: |
           swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
-            -framework Network macos/LocalHTTPServer.swift \
-            macos/tests/LocalHTTPServerTests.swift \
+            -framework Cocoa -framework WebKit -framework Network \
+            macos/LocalHTTPServer.swift macos/tests/LocalHTTPServerTests.swift \
             -o /tmp/iphone1-local-http-server-tests
-          /tmp/iphone1-local-http-server-tests
+          /tmp/iphone1-local-http-server-tests "$PWD/web"
       - name: Assemble native macOS application bundle
         run: |
           APP="dist/iPhone OS 1.0.app"
