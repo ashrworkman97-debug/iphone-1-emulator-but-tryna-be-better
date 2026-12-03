@@ -726,7 +726,7 @@ static void test_stub_windows_round_trip(void) {
 
     a->bus.write32(a->bus.ctx, S5L8900_GPIO_BASE + 0x320u, 0xa5a5a5a5u);
     (void)a->bus.read32(a->bus.ctx, S5L8900_GPIO_BASE + 0x320u);
-    a->bus.write32(a->bus.ctx, S5L8900_CLOCK_BASE + 0x404u, 0x00010203u);
+    a->bus.write32(a->bus.ctx, S5L8900_MIU_BASE + 0x404u, 0x00010203u);
     (void)a->bus.read32(a->bus.ctx, S5L8900_MIU_BASE + 0x008u);
 
     CHECK(roundtrip(a, b), "stub round trip");
@@ -745,7 +745,7 @@ static void test_stub_windows_round_trip(void) {
     /* And the guest can read back what it wrote before the snapshot. */
     CHECK(b->bus.read32(b->bus.ctx, S5L8900_GPIO_BASE + 0x320u) == 0xa5a5a5a5u,
           "gpio stub register lost its value across a restore");
-    CHECK(b->bus.read32(b->bus.ctx, S5L8900_CLOCK_BASE + 0x404u) == 0x00010203u,
+    CHECK(b->bus.read32(b->bus.ctx, S5L8900_MIU_BASE + 0x404u) == 0x00010203u,
           "clock stub register lost its value across a restore");
     s5l8900_free(a); s5l8900_free(b);
 }
