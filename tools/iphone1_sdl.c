@@ -2,6 +2,7 @@
 #include "snapshot.h"
 #include "storage.h"
 #include "iphone1_camera.h"
+#include "iphone1_guestfs.h"
 
 #include <SDL.h>
 #include <dirent.h>
@@ -106,6 +107,34 @@ static bool path_join(char *out, size_t cap, const char *left, const char *right
 static bool file_exists(const char *path) {
     struct stat st;
     return path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* Export the actual HFSX RAM disk backing the running guest's root volume.
+ * This copies a point-in-time image; it does not mutate the guest or its RAM. */
+static bool write_guest_volume_file(const uint8_t *ram, size_t ram_size,
+                                    const iphone1_guest_volume_t *volume,
+                                    const char *path) {
+    if (!ram || !volume || !path || !*path ||
+        volume->offset > ram_size || volume->size > ram_size - volume->offset)
+        return false;
+    FILE *file = fopen(path, "wb");
+    if (!file) return false;
+    const uint8_t *source = ram + volume->offset;
+    size_t remaining = volume->size;
+    bool ok = true;
+    while (remaining) {
+        size_t chunk = remaining < 65536u ? remaining : 65536u;
+        if (fwrite(source, 1u, chunk, file) != chunk) {
+            ok = false;
+            break;
+        }
+        source += chunk;
+        remaining -= chunk;
+    }
+    if (fflush(file) != 0) ok = false;
+    if (fclose(file) != 0) ok = false;
+    if (!ok) (void)remove(path);
+    return ok;
 }
 
 static bool read_pointer(const char *directory, const char *name,
@@ -389,6 +418,7 @@ static bool map_guest_screen_point(int x, int y, bool clamp,
 static int self_test(const char *resources) {
     app_t app;
     char snapshot[PATH_MAX], nand[PATH_MAX], ppm[PATH_MAX];
+    char guest_volume_path[PATH_MAX];
     char temp[] = "/tmp/iphone1-native-test-XXXXXX";
     arm_status_t status = ARM_OK;
     unsigned steps;
@@ -410,6 +440,25 @@ static int self_test(const char *resources) {
         s5l8900_free(&app.machine);
         return 2;
     }
+    iphone1_guest_volume_t guest_volume;
+    struct stat guest_volume_stat;
+    if (!iphone1_guest_volume_find(app.machine.ram, app.machine.ram_size,
+                                   &guest_volume) ||
+        guest_volume.size < (size_t)(100u * 1024u * 1024u) ||
+        !path_join(guest_volume_path, sizeof guest_volume_path, temp,
+                   "guest-rootfs.img") ||
+        !write_guest_volume_file(app.machine.ram, app.machine.ram_size,
+                                 &guest_volume, guest_volume_path) ||
+        stat(guest_volume_path, &guest_volume_stat) != 0 ||
+        guest_volume_stat.st_size < 0 ||
+        (uint64_t)guest_volume_stat.st_size != (uint64_t)guest_volume.size) {
+        fprintf(stderr, "FAIL could not locate and export the actual guest HFSX root volume\n");
+        s5l8900_free(&app.machine);
+        return 2;
+    }
+    printf("PASS actual guest HFSX root volume exported (%zu MiB from RAM offset 0x%zx)\n",
+           guest_volume.size / (1024u * 1024u), guest_volume.offset);
+    (void)remove(guest_volume_path);
     app.rgb = (uint8_t *)malloc(RGB_BYTES);
     if (!app.rgb) {
         fprintf(stderr, "FAIL could not allocate the native guest framebuffer\n");
@@ -1213,8 +1262,8 @@ static void draw_storage_panel(app_t *app) {
         ui_text(r, 522,267,"OR CHOOSE AN IPA FILE BELOW",1,(SDL_Color){117,128,140,255});
         ui_button(r, (SDL_Rect){460,376,352,40}, "CHOOSE IPA FILE", false, true);
         ui_button(r, (SDL_Rect){460,425,352,36}, "OPEN PACKAGES FOLDER", false, false);
-        ui_text(r, 461,477,"STAGED FILES ARE COPIED TO APP STORAGE.",1,(SDL_Color){94,103,112,255});
-        ui_text(r, 461,495,"THEY ARE NOT INSTALLED INTO IOS YET.",1,(SDL_Color){94,103,112,255});
+        ui_text(r, 461,477,"IPA FILES ARE STAGED IN MAC APP STORAGE.",1,(SDL_Color){94,103,112,255});
+        ui_text(r, 461,495,"THEY ARE NOT INSTALLED INTO THE PHONE.",1,(SDL_Color){94,103,112,255});
         ui_text(r, 461,529,app->storage_message,1,(SDL_Color){65,103,139,255});
         char count[64];
         snprintf(count,sizeof count,"STAGED IPA PACKAGES: %u",count_packages(app->packages_dir));
@@ -1237,15 +1286,15 @@ static void draw_storage_panel(app_t *app) {
         SDL_Rect note = {460,198,352,165};
         ui_round_fill(r,note,9,(SDL_Color){246,247,249,255});
         ui_outline(r,note,(SDL_Color){218,222,226,255});
-        ui_text(r,477,218,"RAW NAND ACCESS",2,(SDL_Color){50,60,70,255});
-        ui_text(r,477,250,"EXPORT THE EMULATED NAND IMAGE",1,(SDL_Color){93,104,115,255});
-        ui_text(r,477,270,"OR OPEN THE APP DATA FOLDER.",1,(SDL_Color){93,104,115,255});
-        ui_button(r,(SDL_Rect){460,377,352,42},"EXPORT NAND IMAGE (.BIN)",false,true);
+        ui_text(r,477,218,"LIVE GUEST SYSTEM VOLUME",2,(SDL_Color){50,60,70,255});
+        ui_text(r,477,250,"THE PHONE BOOTS FROM AN HFSX RAM DISK.",1,(SDL_Color){93,104,115,255});
+        ui_text(r,477,270,"EXPORT A COPY OF THAT ACTUAL VOLUME.",1,(SDL_Color){93,104,115,255});
+        ui_button(r,(SDL_Rect){460,377,352,42},"EXPORT GUEST SYSTEM IMAGE (.IMG)",false,true);
         ui_button(r,(SDL_Rect){460,428,352,36},"OPEN APP DATA FOLDER",false,false);
-        ui_text(r,461,491,"FILE-LEVEL GUEST BROWSING IS NOT",1,(SDL_Color){94,103,112,255});
-        ui_text(r,461,509,"CONNECTED. NAND EXPORT IS A RAW",1,(SDL_Color){94,103,112,255});
-        ui_text(r,461,527,"BACKUP, NOT A FOLDER VIEW.",1,(SDL_Color){94,103,112,255});
-        ui_text_fit(r,461,575,app->storage_message,56u,(SDL_Color){65,103,139,255});
+        ui_button(r,(SDL_Rect){460,475,352,36},"EXPORT RAW NAND BACKUP (.BIN)",false,false);
+        ui_text(r,461,526,"GUEST IMAGE IS A POINT-IN-TIME COPY.",1,(SDL_Color){94,103,112,255});
+        ui_text(r,461,544,"EDITING IT DOES NOT CHANGE THE PHONE.",1,(SDL_Color){94,103,112,255});
+        ui_text_fit(r,461,588,app->storage_message,56u,(SDL_Color){65,103,139,255});
     }
 }
 
@@ -1411,6 +1460,59 @@ static void open_in_finder(const char *path) {
 #endif
 }
 
+static void export_guest_volume_image(app_t *app) {
+    const char *home = getenv("HOME");
+    char desktop[PATH_MAX], path[PATH_MAX], stamp[32];
+    time_t now = time(NULL);
+    struct tm current;
+    iphone1_guest_volume_t volume;
+    if (!iphone1_guest_volume_find(app->machine.ram, app->machine.ram_size,
+                                   &volume)) {
+        snprintf(app->storage_message, sizeof app->storage_message,
+                 "Could not locate the live guest HFSX root volume.");
+        return;
+    }
+    if (!home) {
+        snprintf(app->storage_message, sizeof app->storage_message,
+                 "Could not locate the Desktop folder.");
+        return;
+    }
+    int desktop_length = snprintf(desktop, sizeof desktop, "%s/Desktop", home);
+    if (desktop_length < 0 || (size_t)desktop_length >= sizeof desktop) {
+        snprintf(app->storage_message, sizeof app->storage_message,
+                 "Desktop folder path is too long.");
+        return;
+    }
+    localtime_r(&now, &current);
+    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &current);
+    path[0] = '\0';
+    for (unsigned suffix = 0u; suffix < 1000u; suffix++) {
+        int n = suffix == 0u ?
+            snprintf(path, sizeof path,
+                     "%s/iPhone-OS-1-Guest-RootFS-%s.img", desktop, stamp) :
+            snprintf(path, sizeof path,
+                     "%s/iPhone-OS-1-Guest-RootFS-%s-%u.img", desktop, stamp, suffix);
+        if (n < 0 || (size_t)n >= sizeof path) break;
+        if (!file_exists(path)) break;
+        path[0] = '\0';
+    }
+    if (!path[0]) {
+        snprintf(app->storage_message, sizeof app->storage_message,
+                 "Could not choose a unique guest image filename.");
+        return;
+    }
+    if (!write_guest_volume_file(app->machine.ram, app->machine.ram_size,
+                                 &volume, path)) {
+        snprintf(app->storage_message, sizeof app->storage_message,
+                 "Guest filesystem export failed: %s", strerror(errno));
+        return;
+    }
+    snprintf(app->storage_message, sizeof app->storage_message,
+             "Exported the real guest HFSX volume (%zu MiB) to Desktop.",
+             volume.size / (1024u * 1024u));
+    open_in_finder(desktop);
+}
+
 static void export_nand_image(app_t *app) {
     const char *home = getenv("HOME");
     char path[PATH_MAX], stamp[32];
@@ -1463,10 +1565,13 @@ static void ui_mouse_action(app_t *app, int x, int y) {
         open_in_finder(app->packages_dir);
     } else if (app->storage_full_mode &&
                ui_inside((SDL_Rect){460,377,352,42},x,y)) {
-        export_nand_image(app);
+        export_guest_volume_image(app);
     } else if (app->storage_full_mode &&
                ui_inside((SDL_Rect){460,428,352,36},x,y)) {
         open_in_finder(app->profile_dir);
+    } else if (app->storage_full_mode &&
+               ui_inside((SDL_Rect){460,475,352,36},x,y)) {
+        export_nand_image(app);
     } else if (ui_inside((SDL_Rect){870,441,360,42},x,y)) {
         int result = iphone1_camera_start();
         char message[192];

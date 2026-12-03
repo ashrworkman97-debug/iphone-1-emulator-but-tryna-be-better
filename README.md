@@ -140,8 +140,11 @@ The window has always-visible Storage and Camera panels:
 - **User Friendly Storage** accepts dragged or selected .ipa files and stores
   them in the app's Application Support folder. This is a staging shelf only:
   the current native build does not yet install packages into the guest OS.
-- **Full Access Storage** exports the emulated sparse NAND image and opens the
-  app data folder. It does not claim to provide guest-filesystem browsing.
+- **Full Access Storage** exports a point-in-time copy of the actual HFSX root
+  volume loaded in guest RAM, and separately offers a raw NAND backup. The
+  exported image is not a live mount: editing it does not change the running
+  phone. The underlying NAND/FTL write path and IPA installation are still
+  unfinished.
 - **Camera Source** asks macOS for camera permission only after Connect Webcam
   is pressed. It sends 320 x 240 frames into the emulated MT9D112 camera sensor.
   The guest CIF receiver and Camera Roll path are not connected yet, so this
@@ -163,7 +166,8 @@ are stored under the macOS application-support folder.
 | Restore last save | Storage panel or F9 |
 | Screenshot | Storage panel or F12 (BMP on Desktop) |
 | Stage an IPA | Drag it onto the window or use Choose IPA File |
-| Export raw NAND | Storage panel > Full Access |
+| Export guest HFSX root volume | Storage panel > Full Access |
+| Export raw NAND backup | Storage panel > Full Access |
 | Connect webcam | Camera panel > Connect Webcam |
 | Quit | Q or close the window |
 
