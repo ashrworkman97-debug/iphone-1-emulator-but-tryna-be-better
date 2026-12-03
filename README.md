@@ -137,9 +137,11 @@ and silent-mode controls. The guest display is not a web page or a WebKit view.
 
 The window has always-visible Storage and Camera panels:
 
-- **User Friendly Storage** accepts dragged or selected .ipa files and stores
-  them in the app's Application Support folder. This is a staging shelf only:
-  the current native build does not yet install packages into the guest OS.
+- **User Friendly Storage** accepts a dragged or selected .ipa, extracts its
+  `Payload/*.app` bundle, mounts a copy of the guest HFSX root volume, installs
+  the bundle under `/Applications`, writes the changed volume back into guest
+  RAM, and saves the phone checkpoint. It does not populate the separate raw
+  NAND/FTL boot disk.
 - **Full Access Storage** exports a point-in-time copy of the actual HFSX root
   volume loaded in guest RAM, and separately offers a raw NAND backup. The
   exported image is not a live mount: editing it does not change the running
@@ -151,8 +153,8 @@ The window has always-visible Storage and Camera panels:
   does not claim that the original Camera app can take or save photos.
 
 The first launch restores the bundled full-machine OS 1.0 checkpoint;
-subsequent launches restore the last saved phone. Saves and staged IPA files
-are stored under the macOS application-support folder.
+subsequent launches restore the last saved phone. Installed app bundles are
+written into the guest HFSX volume and included in the saved phone checkpoint.
 
 | Action | Native macOS control |
 | --- | --- |
@@ -165,7 +167,7 @@ are stored under the macOS application-support folder.
 | Save phone | Storage panel or F5 (also saves on exit) |
 | Restore last save | Storage panel or F9 |
 | Screenshot | Storage panel or F12 (BMP on Desktop) |
-| Stage an IPA | Drag it onto the window or use Choose IPA File |
+| Install an IPA | Drag it onto the window or use Choose IPA & Install |
 | Export guest HFSX root volume | Storage panel > Full Access |
 | Export raw NAND backup | Storage panel > Full Access |
 | Connect webcam | Camera panel > Connect Webcam |
