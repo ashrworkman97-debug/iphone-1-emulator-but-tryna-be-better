@@ -360,7 +360,7 @@ static bool copy_app_bundle(const char *source, const char *destination,
             return false;
         }
     }
-    char *const args[] = {"/usr/bin/ditto", "--rsrc", "--extattr",
+    char *const args[] = {"/usr/bin/ditto", "--norsrc", "--noextattr",
                           (char *)source, (char *)destination, NULL};
     if (!run_command(args, output, sizeof output)) {
         remove_tree(destination);
