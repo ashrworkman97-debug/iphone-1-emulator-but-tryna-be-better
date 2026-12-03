@@ -27,6 +27,8 @@ try {
   await page.locator('#storage').click();
   check('storage panel opens', await page.locator('#storage-panel').isVisible());
   check('user-friendly IPA drop zone is visible', await page.locator('#ipa-dropzone').isVisible());
+  await page.locator('#storage-full-mode').click();
+  check('Full Access exposes raw NAND export', await page.locator('#nand-export').isVisible() && await page.locator('#nand-export').isEnabled());
   await page.locator('#storage-close').click();
 
   if (process.env.FIXTURE_SNAPSHOT) {
