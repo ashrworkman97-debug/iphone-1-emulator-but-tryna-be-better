@@ -666,27 +666,66 @@ static void make_screenshot(app_t *app) {
              result == 0 ? "" : SDL_GetError());
 }
 
+#define UI_PHONE_X 24
+#define UI_PHONE_Y 22
+#define UI_SCREEN_RECT ((SDL_Rect){UI_PHONE_X + 30, UI_PHONE_Y + 105, 320, 480})
+#define UI_STORAGE_CARD ((SDL_Rect){440, 22, 390, 716})
+#define UI_CAMERA_CARD ((SDL_Rect){845, 22, 410, 716})
+
+static bool ui_point(SDL_Renderer *renderer, int wx, int wy, int *x, int *y) {
+    float lx = 0.0f, ly = 0.0f;
+    if (!renderer || !x || !y) return false;
+    SDL_RenderWindowToLogical(renderer, wx, wy, &lx, &ly);
+    *x = (int)lx;
+    *y = (int)ly;
+    return true;
+}
+
+static bool ui_inside(SDL_Rect rect, int x, int y) {
+    return x >= rect.x && y >= rect.y &&
+           x < rect.x + rect.w && y < rect.y + rect.h;
+}
+
+static int ui_phone_button(int x, int y) {
+    int dx = x - (UI_PHONE_X + 190);
+    int dy = y - (UI_PHONE_Y + 650);
+    if (dx * dx + dy * dy <= 39 * 39) return S5L_BUTTON_MENU;
+    if (ui_inside((SDL_Rect){UI_PHONE_X + 308, UI_PHONE_Y - 3, 70, 20}, x, y))
+        return S5L_BUTTON_HOLD;
+    if (ui_inside((SDL_Rect){UI_PHONE_X - 8, UI_PHONE_Y + 139, 20, 36}, x, y))
+        return S5L_BUTTON_VOLUP;
+    if (ui_inside((SDL_Rect){UI_PHONE_X - 8, UI_PHONE_Y + 188, 20, 36}, x, y))
+        return S5L_BUTTON_VOLDOWN;
+    if (ui_inside((SDL_Rect){UI_PHONE_X - 8, UI_PHONE_Y + 90, 20, 35}, x, y))
+        return S5L_BUTTON_RINGERAB;
+    return -1;
+}
+
 static void set_touch_from_window(app_t *app, int window_x, int window_y, bool down) {
-    float logical_x = 0.0f, logical_y = 0.0f;
-    SDL_RenderWindowToLogical(app->renderer, window_x, window_y, &logical_x, &logical_y);
-    int x = (int)logical_x;
-    int y = (int)logical_y;
-    if (x < 0) x = 0;
-    if (x >= (int)PHONE_WIDTH) x = (int)PHONE_WIDTH - 1;
-    if (y < 0) y = 0;
-    if (y >= (int)PHONE_HEIGHT) y = (int)PHONE_HEIGHT - 1;
-    s5l_mt_contact_t contact = {1u, MTZ2_PHASE_TOUCHING,
-                                (uint16_t)x, (uint16_t)y, 255u, 8u, 8u};
+    int x = 0, y = 0;
+    SDL_Rect screen = UI_SCREEN_RECT;
+    if (!ui_point(app->renderer, window_x, window_y, &x, &y)) return;
+    if (!down && !app->mouse_down) return;
+    if (down && !ui_inside(screen, x, y)) return;
+
+    if (x < screen.x) x = screen.x;
+    if (x >= screen.x + screen.w) x = screen.x + screen.w - 1;
+    if (y < screen.y) y = screen.y;
+    if (y >= screen.y + screen.h) y = screen.y + screen.h - 1;
+
+    touch_state_t next = {0};
     if (down) {
-        if (!app->mouse_down) app->touch_down_ticks = app->machine.timer.ticks;
-        if (s5l8900_set_touch(&app->machine, &contact, 1u)) {
-            app->mouse_down = true;
-            app->touch_release_pending = false;
-        }
-    } else if (app->mouse_down) {
-        app->touch_release_pending = true;
-        release_touch(app);
+        next.count = 1u;
+        next.contacts[0] = (s5l_mt_contact_t){
+            1u, MTZ2_PHASE_TOUCHING,
+            (uint16_t)(x - screen.x), (uint16_t)(y - screen.y),
+            255u, 8u, 8u
+        };
+        app->mouse_down = true;
+    } else {
+        app->mouse_down = false;
     }
+    (void)enqueue_touch(app, &next);
 }
 
 static void handle_key(app_t *app, SDL_Keycode key, bool pressed, bool repeat) {
@@ -722,6 +761,9 @@ static void handle_key(app_t *app, SDL_Keycode key, bool pressed, bool repeat) {
     }
 }
 
+static void ui_mouse_action(app_t *app, int x, int y);
+static void stage_ipa_file(app_t *app, const char *source_path);
+
 static void process_events(app_t *app) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -736,16 +778,46 @@ static void process_events(app_t *app) {
                 handle_key(app, event.key.keysym.sym, false, false);
                 break;
             case SDL_MOUSEBUTTONDOWN:
-                if (event.button.button == SDL_BUTTON_LEFT)
-                    set_touch_from_window(app, event.button.x, event.button.y, true);
+                if (event.button.button == SDL_BUTTON_LEFT) {
+                    int x = 0, y = 0;
+                    if (!ui_point(app->renderer, event.button.x, event.button.y, &x, &y))
+                        break;
+                    if (ui_inside(UI_SCREEN_RECT, x, y)) {
+                        set_touch_from_window(app, event.button.x, event.button.y, true);
+                    } else {
+                        int which = ui_phone_button(x, y);
+                        if (which == S5L_BUTTON_RINGERAB) {
+                            (void)press_button(app, S5L_BUTTON_RINGERAB);
+                        } else if (which >= 0) {
+                            if (press_button(app, (unsigned)which)) {
+                                app->mouse_button_active = true;
+                                app->mouse_button_which = (unsigned)which;
+                            }
+                        } else {
+                            ui_mouse_action(app, x, y);
+                        }
+                    }
+                }
                 break;
             case SDL_MOUSEMOTION:
                 if (app->mouse_down)
                     set_touch_from_window(app, event.motion.x, event.motion.y, true);
                 break;
             case SDL_MOUSEBUTTONUP:
-                if (event.button.button == SDL_BUTTON_LEFT)
-                    set_touch_from_window(app, event.button.x, event.button.y, false);
+                if (event.button.button == SDL_BUTTON_LEFT) {
+                    if (app->mouse_down)
+                        set_touch_from_window(app, event.button.x, event.button.y, false);
+                    if (app->mouse_button_active) {
+                        schedule_button_release(app, app->mouse_button_which, false);
+                        app->mouse_button_active = false;
+                    }
+                }
+                break;
+            case SDL_DROPFILE:
+                if (event.drop.file) {
+                    stage_ipa_file(app, event.drop.file);
+                    SDL_free(event.drop.file);
+                }
                 break;
             case SDL_WINDOWEVENT:
                 if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
@@ -771,13 +843,326 @@ static void drain_audio(app_t *app) {
     }
 }
 
-static void render(app_t *app) {
-    SDL_SetRenderDrawColor(app->renderer, 0u, 0u, 0u, 255u);
-    SDL_RenderClear(app->renderer);
+typedef struct {
+    char ch;
+    uint8_t rows[7];
+} ui_glyph_t;
+
+static const ui_glyph_t ui_glyphs[] = {
+    {'A',{14,17,17,31,17,17,17}}, {'B',{30,17,17,30,17,17,30}},
+    {'C',{14,17,16,16,16,17,14}}, {'D',{30,17,17,17,17,17,30}},
+    {'E',{31,16,16,30,16,16,31}}, {'F',{31,16,16,30,16,16,16}},
+    {'G',{14,17,16,23,17,17,15}}, {'H',{17,17,17,31,17,17,17}},
+    {'I',{14,4,4,4,4,4,14}}, {'J',{7,2,2,2,18,18,12}},
+    {'K',{17,18,20,24,20,18,17}}, {'L',{16,16,16,16,16,16,31}},
+    {'M',{17,27,21,21,17,17,17}}, {'N',{17,25,21,19,17,17,17}},
+    {'O',{14,17,17,17,17,17,14}}, {'P',{30,17,17,30,16,16,16}},
+    {'Q',{14,17,17,17,21,18,13}}, {'R',{30,17,17,30,20,18,17}},
+    {'S',{15,16,16,14,1,1,30}}, {'T',{31,4,4,4,4,4,4}},
+    {'U',{17,17,17,17,17,17,14}}, {'V',{17,17,17,17,17,10,4}},
+    {'W',{17,17,17,21,21,21,10}}, {'X',{17,17,10,4,10,17,17}},
+    {'Y',{17,17,10,4,4,4,4}}, {'Z',{31,1,2,4,8,16,31}},
+    {'0',{14,17,19,21,25,17,14}}, {'1',{4,12,4,4,4,4,14}},
+    {'2',{14,17,1,2,4,8,31}}, {'3',{30,1,1,14,1,1,30}},
+    {'4',{2,6,10,18,31,2,2}}, {'5',{31,16,16,30,1,1,30}},
+    {'6',{14,16,16,30,17,17,14}}, {'7',{31,1,2,4,8,8,8}},
+    {'8',{14,17,17,14,17,17,14}}, {'9',{14,17,17,15,1,1,14}},
+    {'.',{0,0,0,0,0,12,12}}, {':',{0,12,12,0,12,12,0}},
+    {'-',{0,0,0,31,0,0,0}}, {'/',{1,2,2,4,8,8,16}},
+    {'+',{0,4,4,31,4,4,0}}, {'?',{14,17,1,2,4,0,4}},
+    {'(',{2,4,8,8,8,4,2}}, {')',{8,4,2,2,2,4,8}},
+    {'%',{17,2,4,8,16,17,0}}, {'_',{0,0,0,0,0,0,31}},
+    {'!',{4,4,4,4,4,0,4}}, {'=',{0,31,0,31,0,0,0}},
+    {' ',{0,0,0,0,0,0,0}}
+};
+
+static const uint8_t *ui_glyph(char ch) {
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    for (size_t i = 0; i < sizeof ui_glyphs / sizeof ui_glyphs[0]; i++)
+        if (ui_glyphs[i].ch == ch) return ui_glyphs[i].rows;
+    for (size_t i = 0; i < sizeof ui_glyphs / sizeof ui_glyphs[0]; i++)
+        if (ui_glyphs[i].ch == '?') return ui_glyphs[i].rows;
+    return ui_glyphs[sizeof ui_glyphs / sizeof ui_glyphs[0] - 1u].rows;
+}
+
+static void ui_text(SDL_Renderer *r, int x, int y, const char *text,
+                    int scale, SDL_Color color) {
+    if (!text || scale < 1) return;
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    for (const char *p = text; *p; p++, x += 6 * scale) {
+        const uint8_t *rows = ui_glyph(*p);
+        for (int row = 0; row < 7; row++)
+            for (int col = 0; col < 5; col++)
+                if (rows[row] & (1u << (4 - col))) {
+                    SDL_Rect dot = {x + col * scale, y + row * scale, scale, scale};
+                    SDL_RenderFillRect(r, &dot);
+                }
+    }
+}
+
+static void ui_fill(SDL_Renderer *r, SDL_Rect rect, SDL_Color color) {
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    SDL_RenderFillRect(r, &rect);
+}
+
+static void ui_outline(SDL_Renderer *r, SDL_Rect rect, SDL_Color color) {
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    SDL_RenderDrawRect(r, &rect);
+    rect.x++; rect.y++; rect.w -= 2; rect.h -= 2;
+    if (rect.w > 0 && rect.h > 0) SDL_RenderDrawRect(r, &rect);
+}
+
+static void ui_round_fill(SDL_Renderer *r, SDL_Rect rect, int radius, SDL_Color color) {
+    if (radius < 1) { ui_fill(r, rect, color); return; }
+    if (radius > rect.w / 2) radius = rect.w / 2;
+    if (radius > rect.h / 2) radius = rect.h / 2;
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    for (int row = 0; row < rect.h; row++) {
+        int dy = row < radius ? radius - row :
+                 row >= rect.h - radius ? row - (rect.h - radius - 1) : 0;
+        int inset = 0;
+        while (inset < radius &&
+               (radius - inset) * (radius - inset) + dy * dy > radius * radius)
+            inset++;
+        SDL_RenderDrawLine(r, rect.x + inset, rect.y + row,
+                           rect.x + rect.w - inset - 1, rect.y + row);
+    }
+}
+
+static void ui_circle(SDL_Renderer *r, int cx, int cy, int radius,
+                      SDL_Color color, bool outline) {
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    if (!outline) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            int dx = radius;
+            while (dx > 0 && dx * dx + dy * dy > radius * radius) dx--;
+            SDL_RenderDrawLine(r, cx - dx, cy + dy, cx + dx, cy + dy);
+        }
+    } else {
+        int x = radius, y = 0, error = 1 - radius;
+        while (x >= y) {
+            SDL_RenderDrawPoint(r,cx+x,cy+y); SDL_RenderDrawPoint(r,cx+y,cy+x);
+            SDL_RenderDrawPoint(r,cx-y,cy+x); SDL_RenderDrawPoint(r,cx-x,cy+y);
+            SDL_RenderDrawPoint(r,cx-x,cy-y); SDL_RenderDrawPoint(r,cx-y,cy-x);
+            SDL_RenderDrawPoint(r,cx+y,cy-x); SDL_RenderDrawPoint(r,cx+x,cy-y);
+            y++;
+            if (error < 0) error += 2 * y + 1;
+            else { x--; error += 2 * (y - x) + 1; }
+        }
+    }
+}
+
+static void ui_button(SDL_Renderer *r, SDL_Rect rect, const char *label,
+                      bool active, bool strong) {
+    SDL_Color face = active ? (SDL_Color){211,226,241,255} :
+                     strong ? (SDL_Color){58,106,157,255} :
+                     (SDL_Color){249,250,252,255};
+    SDL_Color edge = active ? (SDL_Color){112,151,187,255} :
+                     (SDL_Color){192,199,207,255};
+    SDL_Color ink = strong && !active ? (SDL_Color){255,255,255,255} :
+                    (SDL_Color){54,64,74,255};
+    ui_round_fill(r, rect, 7, face);
+    ui_outline(r, rect, edge);
+    int width = (int)strlen(label) * 6;
+    ui_text(r, rect.x + (rect.w - width) / 2,
+            rect.y + (rect.h - 7) / 2, label, 1, ink);
+}
+
+static void draw_phone(app_t *app) {
+    SDL_Renderer *r = app->renderer;
+    const SDL_Color silver = {180,186,189,255};
+    const SDL_Color dark = {9,11,14,255};
+    SDL_Rect body = {UI_PHONE_X, UI_PHONE_Y, 380, 716};
+    SDL_Rect glass = {UI_PHONE_X + 9, UI_PHONE_Y + 8, 362, 700};
+    SDL_Rect bezel = {UI_PHONE_X + 27, UI_PHONE_Y + 102, 326, 486};
+    SDL_Rect screen = UI_SCREEN_RECT;
+
+    ui_round_fill(r, (SDL_Rect){body.x + 4, body.y + 5, body.w, body.h},
+                  48, (SDL_Color){25,29,33,65});
+    ui_round_fill(r, body, 48, silver);
+    ui_outline(r, body, (SDL_Color){87,94,99,255});
+    ui_round_fill(r, glass, 42, dark);
+    ui_outline(r, glass, (SDL_Color){35,39,43,255});
+    ui_round_fill(r, bezel, 4, (SDL_Color){0,0,0,255});
+    ui_outline(r, bezel, (SDL_Color){34,39,44,255});
+
     if (scanout(app))
         (void)SDL_UpdateTexture(app->screen, NULL, app->rgb, PHONE_WIDTH * 3u);
-    if (app->screen && scanout(app))
-        (void)SDL_RenderCopy(app->renderer, app->screen, NULL, NULL);
+    if (app->screen) (void)SDL_RenderCopy(r, app->screen, NULL, &screen);
+
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X + 147, UI_PHONE_Y + 52, 86, 10},
+                  5, (SDL_Color){3,4,5,255});
+    for (int i = 0; i < 5; i++) {
+        SDL_SetRenderDrawColor(r, 45,48,52,255);
+        SDL_RenderDrawLine(r, UI_PHONE_X + 155, UI_PHONE_Y + 54 + i,
+                           UI_PHONE_X + 225, UI_PHONE_Y + 54 + i);
+    }
+    ui_circle(r, UI_PHONE_X + 116, UI_PHONE_Y + 57, 6,
+              (SDL_Color){12,16,20,255}, false);
+    ui_circle(r, UI_PHONE_X + 116, UI_PHONE_Y + 57, 6,
+              (SDL_Color){75,81,86,255}, true);
+
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X - 4, UI_PHONE_Y + 91, 7, 34},
+                  3, (SDL_Color){103,111,115,255});
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X - 4, UI_PHONE_Y + 140, 7, 36},
+                  3, (SDL_Color){112,120,124,255});
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X - 4, UI_PHONE_Y + 189, 7, 36},
+                  3, (SDL_Color){112,120,124,255});
+    ui_round_fill(r, (SDL_Rect){UI_PHONE_X + 310, UI_PHONE_Y - 2, 62, 7},
+                  3, (SDL_Color){112,119,123,255});
+
+    int home_x = UI_PHONE_X + 190, home_y = UI_PHONE_Y + 650;
+    ui_circle(r, home_x, home_y, 39, (SDL_Color){4,6,8,255}, false);
+    ui_circle(r, home_x, home_y, 39, (SDL_Color){111,118,122,255}, true);
+    ui_circle(r, home_x, home_y, 34, (SDL_Color){13,16,19,255}, false);
+    SDL_Rect symbol = {home_x - 9, home_y - 9, 18, 18};
+    ui_outline(r, symbol, (SDL_Color){188,193,196,255});
+    SDL_SetRenderDrawColor(r, 188,193,196,255);
+    SDL_RenderDrawLine(r, home_x - 8, home_y + 1, home_x + 8, home_y + 1);
+}
+
+static void draw_panel_base(SDL_Renderer *r, SDL_Rect rect,
+                            const char *heading, const char *subtitle) {
+    ui_round_fill(r, rect, 15, (SDL_Color){255,255,255,255});
+    ui_outline(r, rect, (SDL_Color){216,220,224,255});
+    ui_text(r, rect.x + 20, rect.y + 23, heading, 2,
+            (SDL_Color){36,43,50,255});
+    ui_text(r, rect.x + 20, rect.y + 51, subtitle, 1,
+            (SDL_Color){121,129,137,255});
+}
+
+static unsigned count_packages(const char *directory) {
+    DIR *dir = opendir(directory);
+    if (!dir) return 0u;
+    unsigned count = 0u;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        size_t n = strlen(entry->d_name);
+        if (n > 4u && strcasecmp(entry->d_name + n - 4u, ".ipa") == 0) count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+static void draw_storage_panel(app_t *app) {
+    SDL_Renderer *r = app->renderer;
+    SDL_Rect card = UI_STORAGE_CARD;
+    draw_panel_base(r, card, "IPHONE STORAGE", "Manage app packages and emulated flash");
+
+    ui_button(r, (SDL_Rect){456,91,82,34}, app->paused ? "RESUME" : "PAUSE",
+              app->paused, false);
+    ui_button(r, (SDL_Rect){544,91,80,34}, "SAVE", false, false);
+    ui_button(r, (SDL_Rect){630,91,82,34}, "RESTORE", false, false);
+    ui_button(r, (SDL_Rect){718,91,96,34}, "SCREENSHOT", false, false);
+
+    ui_button(r, (SDL_Rect){460,145,174,36}, "USER FRIENDLY",
+              !app->storage_full_mode, !app->storage_full_mode);
+    ui_button(r, (SDL_Rect){638,145,174,36}, "FULL ACCESS",
+              app->storage_full_mode, app->storage_full_mode);
+
+    if (!app->storage_full_mode) {
+        SDL_Rect drop = {460,198,352,164};
+        ui_round_fill(r, drop, 10, (SDL_Color){248,250,252,255});
+        ui_outline(r, drop, (SDL_Color){164,181,198,255});
+        for (int px = drop.x + 10; px < drop.x + drop.w - 8; px += 14) {
+            SDL_SetRenderDrawColor(r, 99,132,165,255);
+            SDL_RenderDrawLine(r, px, drop.y, px + 6, drop.y);
+            SDL_RenderDrawLine(r, px, drop.y + drop.h - 1, px + 6, drop.y + drop.h - 1);
+        }
+        for (int py = drop.y + 10; py < drop.y + drop.h - 8; py += 14) {
+            SDL_SetRenderDrawColor(r, 99,132,165,255);
+            SDL_RenderDrawLine(r, drop.x, py, drop.x, py + 6);
+            SDL_RenderDrawLine(r, drop.x + drop.w - 1, py, drop.x + drop.w - 1, py + 6);
+        }
+        ui_text(r, 526,240,"DROP AN IPA HERE",2,(SDL_Color){49,65,81,255});
+        ui_text(r, 522,267,"OR CHOOSE AN IPA FILE BELOW",1,(SDL_Color){117,128,140,255});
+        ui_button(r, (SDL_Rect){460,376,352,40}, "CHOOSE IPA FILE", false, true);
+        ui_button(r, (SDL_Rect){460,425,352,36}, "OPEN PACKAGES FOLDER", false, false);
+        ui_text(r, 461,477,"STAGED FILES ARE COPIED TO APP STORAGE.",1,(SDL_Color){94,103,112,255});
+        ui_text(r, 461,495,"THEY ARE NOT INSTALLED INTO IOS YET.",1,(SDL_Color){94,103,112,255});
+        ui_text(r, 461,529,app->storage_message,1,(SDL_Color){65,103,139,255});
+        char count[64];
+        snprintf(count,sizeof count,"STAGED IPA PACKAGES: %u",count_packages(app->packages_dir));
+        ui_text(r,461,574,count,1,(SDL_Color){51,62,72,255});
+        DIR *dir = opendir(app->packages_dir);
+        if (dir) {
+            struct dirent *entry;
+            unsigned shown = 0;
+            while ((entry = readdir(dir)) != NULL && shown < 5u) {
+                size_t n = strlen(entry->d_name);
+                if (n <= 4u || strcasecmp(entry->d_name+n-4u,".ipa") != 0) continue;
+                char label[48];
+                snprintf(label,sizeof label,"%.38s",entry->d_name);
+                ui_text(r,461,600+(int)shown*21,label,1,(SDL_Color){75,84,93,255});
+                shown++;
+            }
+            closedir(dir);
+        }
+    } else {
+        SDL_Rect note = {460,198,352,165};
+        ui_round_fill(r,note,9,(SDL_Color){246,247,249,255});
+        ui_outline(r,note,(SDL_Color){218,222,226,255});
+        ui_text(r,477,218,"RAW NAND ACCESS",2,(SDL_Color){50,60,70,255});
+        ui_text(r,477,250,"EXPORT THE EMULATED NAND IMAGE",1,(SDL_Color){93,104,115,255});
+        ui_text(r,477,270,"OR OPEN THE APP DATA FOLDER.",1,(SDL_Color){93,104,115,255});
+        ui_button(r,(SDL_Rect){460,377,352,42},"EXPORT NAND IMAGE (.BIN)",false,true);
+        ui_button(r,(SDL_Rect){460,428,352,36},"OPEN APP DATA FOLDER",false,false);
+        ui_text(r,461,491,"FILE-LEVEL GUEST BROWSING IS NOT",1,(SDL_Color){94,103,112,255});
+        ui_text(r,461,509,"CONNECTED. NAND EXPORT IS A RAW",1,(SDL_Color){94,103,112,255});
+        ui_text(r,461,527,"BACKUP, NOT A FOLDER VIEW.",1,(SDL_Color){94,103,112,255});
+        ui_text(r,461,575,app->storage_message,1,(SDL_Color){65,103,139,255});
+    }
+}
+
+static void draw_camera_panel(app_t *app) {
+    SDL_Renderer *r = app->renderer;
+    draw_panel_base(r,UI_CAMERA_CARD,"CAMERA SOURCE","Mac webcam input to the iPhone sensor");
+    SDL_Rect frame = {890,117,320,240};
+    ui_round_fill(r,(SDL_Rect){884,111,332,252},7,(SDL_Color){21,25,29,255});
+    if (app->camera_preview && app->camera_state == 2)
+        (void)SDL_RenderCopy(r,app->camera_preview,NULL,&frame);
+    else {
+        ui_round_fill(r,frame,3,(SDL_Color){11,14,17,255});
+        ui_text(r,970,222,"CAMERA IS OFF",2,(SDL_Color){129,141,153,255});
+    }
+    ui_text(r,870,388,app->camera_message,1,(SDL_Color){71,93,114,255});
+    ui_button(r,(SDL_Rect){870,441,360,42},"CONNECT WEBCAM",app->camera_state == 1,true);
+    ui_button(r,(SDL_Rect){870,493,360,42},"DISCONNECT",false,false);
+    ui_text(r,870,558,"CAMERA PERMISSION IS ONLY REQUESTED",1,(SDL_Color){92,100,108,255});
+    ui_text(r,870,576,"AFTER YOU PRESS CONNECT.",1,(SDL_Color){92,100,108,255});
+    ui_text(r,870,612,"320 X 240 FRAMES FEED THE MT9D112",1,(SDL_Color){92,100,108,255});
+    ui_text(r,870,630,"SENSOR. CIF AND CAMERA ROLL ARE",1,(SDL_Color){92,100,108,255});
+    ui_text(r,870,648,"NOT CONNECTED YET.",1,(SDL_Color){92,100,108,255});
+}
+
+static void update_camera(app_t *app) {
+    char message[192];
+    int state = iphone1_camera_poll(message,sizeof message);
+    app->camera_state = state;
+    snprintf(app->camera_message,sizeof app->camera_message,"%s",message);
+    if (state == 2 && app->camera_rgba) {
+        int fresh = iphone1_camera_read(app->camera_rgba,CAMERA_BYTES);
+        if (fresh > 0) {
+            if (app->machine.camera_sensor &&
+                s5l_mt9d112_set_host_frame(app->machine.camera_sensor,
+                                           app->camera_rgba,CAMERA_WIDTH,CAMERA_HEIGHT)) {
+                if (app->camera_preview)
+                    (void)SDL_UpdateTexture(app->camera_preview,NULL,app->camera_rgba,
+                                            CAMERA_WIDTH * 4u);
+            }
+        }
+    } else if (state != 2 && app->machine.camera_sensor) {
+        s5l_mt9d112_clear_host_frame(app->machine.camera_sensor);
+    }
+}
+
+static void render(app_t *app) {
+    update_camera(app);
+    SDL_SetRenderDrawColor(app->renderer,238,241,244,255);
+    SDL_RenderClear(app->renderer);
+    draw_phone(app);
+    draw_storage_panel(app);
+    draw_camera_panel(app);
     SDL_RenderPresent(app->renderer);
 }
 
