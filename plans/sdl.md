@@ -1,45 +1,47 @@
-# Plan: SDL2 desktop frontend
+# SDL2 native desktop frontend
 
-## Goal
-Add an interactive native desktop window so a developer can boot (or `--load` the home-screen snapshot) and use the phone with mouse and keyboard, instead of relying on batch scripts and PPM screenshots.
+## Implemented
 
-## Requirements
-- **New tool** `tools/iphone1_sdl.c`; prefer sharing argument parsing via a small `tools/harness_common.c`/`harness_common.h` rather than duplicating options from `tools/iphone1.c`.
-- **Build** only when SDL2 is available (`find_package(SDL2)` / `pkg-config sdl2`, CMake option `IPHONE1_SDL` default ON if found). CI must still pass if SDL is not installed.
-- **Window** 320×480 guest framebuffer rendered at integer scale (default 2×, `--scale N`). Reuse the framebuffer accessor used for PPM screenshots and `web/emu_api.c`; do not re-implement pixel conversion. Show black when display off.
-- **Input mapping**
-  - Left mouse down/move/up → touch down/move/up at guest coords (divide by scale, clamp).
-  - `Escape`/`H` = Home press, `P` = Hold/power, `Up`/`Down` = volume, `R` = ringer switch, `Q` = quit.
-  - `F5` save snapshot to path from `--save FILE`; `F9` reload snapshot; `F12` PNG screenshot; `Space` pause/resume.
-  - Button presses follow the 100 ms guest-time hold/release convention used in the browser build.
-- **Run loop** execute the guest in 2–5 ms host slices, pump SDL events, present. Pace to real time when the emulator is faster than real (guest cycles @ 412 MHz vs host clock); run flat out otherwise. Show instr/s, guest/real-time ratio, and paused state in the window title.
-- **--serial -** mirror serial log to stdout from `tools/iphone1_sdl`.
-- No SDL code in `core/`; additions are host-only in `tools/`.
+tools/iphone1_sdl.c is a native host frontend for the portable C emulator core.
+It creates a real SDL2 desktop window and does not host the website, use WebKit,
+or load the JavaScript/WebAssembly emulator.
+
+The frontend restores the bundled OS 1.0 full-machine checkpoint into the M68
+hardware model, reads the 320×480 RGB framebuffer using
+s5l_clcd_scanout(), and sends mouse input through s5l8900_set_touch().
+Keyboard controls reach the same modeled physical buttons as the browser
+frontend. Guest execution stays on the main thread in bounded slices; SDL events,
+rendering, and audio are serviced between slices.
+
+F5 saves paired machine snapshot and sparse NAND media into a new generation.
+The app switches its current-save pointer only after both files are complete,
+and retains the previous generation. F9 reloads the current generation. The app
+also saves on exit. F12 writes a bitmap screenshot to the Desktop. Space pauses
+or resumes the guest.
+
+SDL2 is optional for ordinary native builds. When present, CMake builds
+iphone1_sdl; CI builds pinned SDL2 source statically for the macOS app so the
+downloaded .app does not require an SDL2 installation.
+
+## Input mapping
+
+- Left mouse down/move/up → native 320×480 guest touchscreen coordinates.
+- Escape/H = Home; P = Sleep/Hold; Up/Down = volume.
+- R toggles the modeled ringer switch; Q quits.
+- F5 saves; F9 restores; F12 captures a BMP; Space pauses/resumes.
+- Touch releases observe a 20 ms minimum guest-time hold; physical button
+  presses observe a 100 ms guest-time hold before release.
 
 ## Verification
-Start from `fw/home_ship.snap` and perform the scripted demo sequence manually:
-1. Click Dismiss on the Repair Needed alert (~160, 315 in guest coords).
-2. Click Settings (~45, 370).
-3. Press Escape to return home.
-4. Click Safari (~45, 450, dock).
-5. Press Escape to return home.
-6. Open Clock → Stopwatch and start it; show it running.
 
-Run under `xvfb-run` if no X display is available (`apt-get install xvfb`) and use `F12` to save PNG screenshots for the PR.
+The macOS build job runs the packaged executable's --self-test mode against
+the exact checkpoint inside the future app bundle. That test:
 
-## Files to touch
-- New `tools/iphone1_sdl.c`, optionally `tools/harness_common.*` if option parsing is factored out.
-- `tools/CMakeLists.txt` — SDL2 detection and `IPHONE1_SDL` option.
-- `.github/workflows/ci.yml` — install `libsdl2-dev` or skip the SDL build if not installed.
-- `README.md` — add a "Desktop window" section.
-- `docs/iphone1_1_os1_port.md` — mention the SDL frontend.
+1. Initializes the native M68 board and restores the full-machine snapshot.
+2. Reads the emulated CLCD framebuffer and rejects a missing or blank 320×480 frame.
+3. Exercises touchscreen down/up and physical Home-button input.
+4. Saves and restores paired sparse NAND media and machine snapshot files.
+5. Resumes guest CPU execution after restoring the pair.
 
-## Correctness gates
-- `cmake --build build` succeeds with or without SDL installed.
-- `ctest --test-dir build` green.
-- `git diff --check` clean.
-- WASM build unaffected.
-- Screenshots from `xvfb-run` showing the demo sequence.
-
-## Deliverable
-A PR from a branch `sdl` targeting `main`.
+The Linux native test suite continues to run in the same workflow. The browser
+build and its tests remain separate and unchanged.

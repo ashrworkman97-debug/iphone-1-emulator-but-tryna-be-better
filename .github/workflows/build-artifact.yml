@@ -29,54 +29,67 @@ jobs:
           retention-days: 14
 
   macos-app:
-    needs: web
-    name: macOS graphical app (Catalina, Intel)
+    name: Native macOS SDL app (Catalina, Intel)
     runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.15'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: iphone-os1-web-build
-          path: dist/web-artifact
-      - name: Assemble native macOS application bundle
+      - name: Fetch pinned SDL2 source
+        run: git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/SDL2"
+      - name: Configure the native iPhone emulator and SDL2
+        run: |
+          cmake -S . -B mac-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+            -DIPHONE1_SDL=ON \
+            -DIPHONE1_SDL_SOURCE_DIR="$RUNNER_TEMP/SDL2"
+      - name: Compile the native desktop emulator
+        run: cmake --build mac-build --target iphone1_sdl --parallel 3
+      - name: Package the genuine OS 1.0 machine checkpoint
         run: |
           APP="dist/iPhone OS 1.0.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/WebRoot"
-          tar -xzf dist/web-artifact/iphone-os1-web-build.tar.gz \
-            -C "$APP/Contents/Resources/WebRoot"
-          test -f "$APP/Contents/Resources/WebRoot/dist/emu.wasm"
-          test -f "$APP/Contents/Resources/WebRoot/firmware/home_1A543a.snap.gz.part0"
-          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
-            -framework Cocoa -framework WebKit -framework Network \
-            macos/LocalHTTPServer.swift macos/IPhoneOS1.swift macos/main.swift \
-            -o "$APP/Contents/MacOS/IPhoneOS1"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp mac-build/tools/iphone1_sdl "$APP/Contents/MacOS/IPhoneOS1"
+          cat web/firmware/home_1A543a.snap.gz.part0 \
+              web/firmware/home_1A543a.snap.gz.part1 \
+            | python3 -c 'import gzip,sys; sys.stdout.buffer.write(gzip.decompress(sys.stdin.buffer.read()))' \
+            > "$APP/Contents/Resources/home_1A543a.snap"
+          python3 - "$APP/Contents/Resources/home_1A543a.snap" <<'PY'
+          import pathlib, sys
+          image = pathlib.Path(sys.argv[1]).read_bytes()
+          if not image.startswith(b"S5LBox SNAPSHOT"):
+              raise SystemExit("Bundled data is not an S5LBox full-machine snapshot")
+          if len(image) < 100 * 1024 * 1024:
+              raise SystemExit(f"Snapshot unexpectedly small: {len(image)} bytes")
+          print(f"Verified full-machine checkpoint: {len(image):,} bytes")
+          PY
           cat > "$APP/Contents/Info.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleExecutable</key><string>IPhoneOS1</string>
-            <key>CFBundleIdentifier</key><string>mobile.2007.iphoneos1</string>
+            <key>CFBundleIdentifier</key><string>mobile.2007.iphoneos1.native</string>
             <key>CFBundleName</key><string>iPhone OS 1.0</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>1.0</string>
-            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleVersion</key><string>2</string>
             <key>LSMinimumSystemVersion</key><string>10.15</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
           </dict></plist>
           PLIST
+          chmod +x "$APP/Contents/MacOS/IPhoneOS1"
           codesign --force --deep --sign - "$APP"
-      - name: Boot the packaged Mac app and verify persistent origin
+      - name: Boot the actual native guest and test its display and controls
         run: |
-          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
-            -framework Cocoa -framework WebKit -framework Network \
-            macos/LocalHTTPServer.swift macos/tests/LocalHTTPServerTests.swift \
-            -o /tmp/iphone1-local-http-server-tests
-          /tmp/iphone1-local-http-server-tests "$PWD/dist/iPhone OS 1.0.app/Contents/Resources/WebRoot"
-          ditto -c -k --sequesterRsrc --keepParent "dist/iPhone OS 1.0.app" dist/iphone-os1-macos-catalina-intel.zip
-      - name: Upload graphical macOS app
+          APP="dist/iPhone OS 1.0.app"
+          "$APP/Contents/MacOS/IPhoneOS1" --resources "$APP/Contents/Resources" --self-test
+          ! find "$APP/Contents" -iname '*.html' -o -iname '*.wasm' -o -iname '*.js' | grep .
+          file "$APP/Contents/MacOS/IPhoneOS1"
+      - name: Create Catalina and Intel application ZIP
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/iPhone OS 1.0.app" dist/iphone-os1-macos-catalina-intel.zip
+      - name: Upload native macOS application
         uses: actions/upload-artifact@v4
         with:
           name: iphone-os1-macos-catalina-intel-app

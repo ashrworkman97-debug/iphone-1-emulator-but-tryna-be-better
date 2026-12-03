@@ -5,12 +5,15 @@ An emulator that runs iPhone OS 1.0, build `1A543a`, for the original iPhone
 
 The emulator executes Apple's original kernel, frameworks, SpringBoard, and apps.
 SpringBoard is the original home-screen application.
-The browser displays the guest framebuffer, which contains the pixels drawn by the emulated phone.
-HTML and CSS provide the phone case and surrounding controls.
 
 The portable C core derives from [S5LBox](https://github.com/j0shua-SYSON/S5LBox).
 The project adds an original-iPhone hardware target, an OS 1.0 boot path,
-a native diagnostic tool, and a WebAssembly browser interface.
+a native diagnostic tool, a native SDL2 desktop app, and a WebAssembly browser interface.
+
+The macOS app runs the C emulator core directly in a native SDL2 window.
+It scans pixels from the emulated S5L8900 display controller and sends input to
+the emulated touchscreen and physical buttons. It does not use WebKit, Safari,
+a browser window, or a localhost web server.
 
 ## Current status
 
@@ -125,6 +128,43 @@ The browser checks each download against its recorded SHA-256 digest.
 It then restores the saved state instead of performing a full cold boot.
 Source copies of these firmware objects remain in `web/firmware/`.
 
+## Native macOS app
+
+The Catalina/Intel release is a self-contained .app. It includes a full
+machine checkpoint of the original iPhone OS 1.0 installation and the native
+emulator executable. It does not contain or launch the browser frontend.
+The first launch restores that checkpoint; subsequent launches restore the
+last saved phone. Save files are stored in the macOS application-support folder.
+
+| Action | Native macOS control |
+| --- | --- |
+| Touch the phone | Click and drag on the screen |
+| Home | Escape or H |
+| Sleep/hold button | P |
+| Volume up/down | Up / Down |
+| Silent/ring switch | R |
+| Save phone | F5 (also saves on exit) |
+| Restore last save | F9 |
+| Screenshot | F12 (BMP on Desktop) |
+| Pause/resume | Space |
+| Quit | Q or close the window |
+
+The window title reports emulated instruction speed and the current guest/host
+speed ratio. The app can run slower than the original phone on machines that
+cannot execute the guest quickly enough.
+
+To build it from source, provide an SDL2 2.0.18-or-newer source tree and run:
+
+```sh
+cmake -S . -B build -DIPHONE1_SDL=ON -DIPHONE1_SDL_SOURCE_DIR=/path/to/SDL
+cmake --build build --target iphone1_sdl --parallel 4
+./build/tools/iphone1_sdl --resources /path/to/resources
+```
+
+The resources directory must contain the raw full-machine
+home_1A543a.snap checkpoint. The official macOS build packages that checkpoint
+inside the app.
+
 ## Controls and saved data
 
 Slide to unlock when the phone opens.
@@ -217,9 +257,9 @@ mkdir -p .context
     --screenshot .context/run.ppm --shot-every 500000000
 ```
 
-A full boot takes billions of guest instructions.
-The native tool supports scripted input, snapshots, screenshots, and CPU/device logs.
-It does not provide a desktop phone window on the current main branch.
+A full cold boot takes billions of guest instructions.
+The diagnostic tool supports scripted input, snapshots, screenshots, and CPU/device logs.
+For an interactive desktop session, build and run the native SDL2 frontend described above.
 
 ## Tests
 

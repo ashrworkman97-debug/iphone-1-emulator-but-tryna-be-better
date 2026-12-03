@@ -11,6 +11,9 @@ endif()
 
 option(IPHONE1_WEB "Build the Emscripten browser frontend" OFF)
 option(IPHONE1_WASM_JIT "Build the guarded WebAssembly execution accelerator" ON)
+option(IPHONE1_SDL "Build the native SDL2 desktop frontend when SDL2 is available" ON)
+set(IPHONE1_SDL_SOURCE_DIR "" CACHE PATH "Optional SDL2 source tree to build statically")
+
 if(NOT IPHONE1_WEB)
     set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "" FORCE)
     include(CheckIPOSupported)
@@ -20,16 +23,44 @@ if(NOT IPHONE1_WEB)
     endif()
 endif()
 
+# SDL is a host frontend only. The portable core never depends on SDL, and
+# normal native/CI builds remain valid when the optional library is absent.
+set(IPHONE1_SDL_TARGET "")
+if(NOT IPHONE1_WEB AND IPHONE1_SDL)
+    if(IPHONE1_SDL_SOURCE_DIR)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST OFF CACHE BOOL "" FORCE)
+        set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+        set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${IPHONE1_SDL_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
+        if(TARGET SDL2-static)
+            set(IPHONE1_SDL_TARGET SDL2-static)
+        elseif(TARGET SDL2::SDL2-static)
+            set(IPHONE1_SDL_TARGET SDL2::SDL2-static)
+        endif()
+    else()
+        find_package(SDL2 2.0.18 QUIET CONFIG)
+        if(TARGET SDL2::SDL2-static)
+            set(IPHONE1_SDL_TARGET SDL2::SDL2-static)
+        elseif(TARGET SDL2::SDL2)
+            set(IPHONE1_SDL_TARGET SDL2::SDL2)
+        endif()
+    endif()
+    if(IPHONE1_SDL_TARGET)
+        message(STATUS "Building native SDL2 frontend with ${IPHONE1_SDL_TARGET}")
+    else()
+        message(STATUS "SDL2 not found; skipping optional native desktop frontend")
+    endif()
+endif()
+
 enable_testing()
 add_subdirectory(core)
 if(IPHONE1_WEB)
     set(IPHONE1_WEB_DIST "${CMAKE_SOURCE_DIR}/web/dist" CACHE PATH
         "WebAssembly output directory (isolated comparisons can build target emu here)")
-    # Emscripten's classic-script factory is CommonJS under Node, while the
-    # browser controller uses ES modules. Keep the generated smoke-test import
-    # independent of the repository's package.json module type.
     file(GENERATE OUTPUT "${IPHONE1_WEB_DIST}/package.json"
-         CONTENT "{\"type\":\"commonjs\"}\n")
+         CONTENT "{\\"type\\":\\"commonjs\\"}\\n")
     add_executable(emu web/emu_api.c)
     target_link_libraries(emu PRIVATE emucore)
     if(IPHONE1_WASM_JIT)
