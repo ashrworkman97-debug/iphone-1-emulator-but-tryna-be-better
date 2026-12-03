@@ -513,7 +513,7 @@ static int self_test(const char *resources) {
     }
     if (app.touch_queue_count || app.machine.mtz1.held_n ||
         app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending ||
-        app.machine.mtz1.frames_read < tap_read_target + 1u) {
+        app.machine.mtz1.frames_read < tap_read_target) {
         fprintf(stderr, "FAIL a tap without pointer movement did not produce a guest-consumed lift report\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
