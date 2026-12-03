@@ -55,7 +55,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/WebRoot"
           swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
             -framework Cocoa -framework WebKit -framework Network \
-            macos/LocalHTTPServer.swift macos/IPhoneOS1.swift \
+            macos/LocalHTTPServer.swift macos/IPhoneOS1.swift macos/main.swift \
             -o "$APP/Contents/MacOS/IPhoneOS1"
           ditto web "$APP/Contents/Resources/WebRoot"
           rm -rf "$APP/Contents/Resources/WebRoot/build"
