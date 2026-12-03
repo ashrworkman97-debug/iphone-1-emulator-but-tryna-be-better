@@ -1166,6 +1166,188 @@ static void render(app_t *app) {
     SDL_RenderPresent(app->renderer);
 }
 
+
+static bool copy_file_contents(const char *from_path, const char *to_path) {
+    FILE *from = fopen(from_path,"rb");
+    if (!from) return false;
+    FILE *to = fopen(to_path,"wb");
+    if (!to) { fclose(from); return false; }
+    uint8_t buffer[65536];
+    bool ok = true;
+    for (;;) {
+        size_t n = fread(buffer,1,sizeof buffer,from);
+        if (n && fwrite(buffer,1,n,to) != n) { ok = false; break; }
+        if (n < sizeof buffer) {
+            if (ferror(from)) ok = false;
+            break;
+        }
+    }
+    if (fclose(from) != 0) ok = false;
+    if (fclose(to) != 0) ok = false;
+    if (!ok) (void)remove(to_path);
+    return ok;
+}
+
+static void stage_ipa_file(app_t *app, const char *source_path) {
+    if (!source_path || !*source_path || !app->packages_dir[0]) return;
+    const char *name = strrchr(source_path,'/');
+    name = name ? name + 1 : source_path;
+    size_t length = strlen(name);
+    if (length <= 4u || strcasecmp(name + length - 4u,".ipa") != 0) {
+        snprintf(app->storage_message,sizeof app->storage_message,
+                 "Choose a file ending in .ipa.");
+        return;
+    }
+    FILE *file = fopen(source_path,"rb");
+    if (!file) {
+        snprintf(app->storage_message,sizeof app->storage_message,
+                 "Could not read that file: %s",strerror(errno));
+        return;
+    }
+    uint8_t sig[4] = {0};
+    bool valid = fread(sig,1,sizeof sig,file) == sizeof sig &&
+                 sig[0] == 'P' && sig[1] == 'K' &&
+                 ((sig[2] == 3u && sig[3] == 4u) ||
+                  (sig[2] == 5u && sig[3] == 6u) ||
+                  (sig[2] == 7u && sig[3] == 8u));
+    fclose(file);
+    if (!valid) {
+        snprintf(app->storage_message,sizeof app->storage_message,
+                 "That file is not a valid ZIP/IPA archive.");
+        return;
+    }
+
+    char safe_name[256], destination[PATH_MAX];
+    snprintf(safe_name,sizeof safe_name,"%.240s",name);
+    if (!path_join(destination,sizeof destination,app->packages_dir,safe_name)) {
+        snprintf(app->storage_message,sizeof app->storage_message,"IPA filename is too long.");
+        return;
+    }
+    unsigned suffix = 1u;
+    while (file_exists(destination) && suffix < 10000u) {
+        const char *extension = strrchr(safe_name,'.');
+        size_t stem = extension ? (size_t)(extension - safe_name) : strlen(safe_name);
+        char candidate[256];
+        int n = snprintf(candidate,sizeof candidate,"%.*s-%u.ipa",(int)stem,safe_name,suffix++);
+        if (n < 0 || (size_t)n >= sizeof candidate ||
+            !path_join(destination,sizeof destination,app->packages_dir,candidate)) {
+            snprintf(app->storage_message,sizeof app->storage_message,"Could not make a unique IPA filename.");
+            return;
+        }
+    }
+    if (!copy_file_contents(source_path,destination)) {
+        snprintf(app->storage_message,sizeof app->storage_message,
+                 "Could not stage the IPA: %s",strerror(errno));
+        return;
+    }
+    snprintf(app->storage_message,sizeof app->storage_message,
+             "Saved %.100s. This stages it; it does not install it.",safe_name);
+}
+
+static bool choose_ipa_file(char *path, size_t capacity) {
+#ifdef __APPLE__
+    FILE *pipe = popen("/usr/bin/osascript -e 'POSIX path of (choose file with prompt \"Choose an iPhone IPA package\")'","r");
+    if (!pipe) return false;
+    size_t used = 0u;
+    while (used + 1u < capacity) {
+        size_t n = fread(path + used,1,capacity - used - 1u,pipe);
+        used += n;
+        if (!n) break;
+    }
+    int result = pclose(pipe);
+    path[used] = '\0';
+    while (used && (path[used-1u] == '\n' || path[used-1u] == '\r'))
+        path[--used] = '\0';
+    return result == 0 && used > 0u;
+#else
+    (void)path; (void)capacity;
+    return false;
+#endif
+}
+
+static void open_in_finder(const char *path) {
+#ifdef __APPLE__
+    pid_t child = fork();
+    if (child == 0) {
+        execl("/usr/bin/open","open",path,(char *)NULL);
+        _exit(127);
+    }
+#else
+    (void)path;
+#endif
+}
+
+static void export_nand_image(app_t *app) {
+    const char *home = getenv("HOME");
+    char path[PATH_MAX], stamp[32];
+    time_t now = time(NULL);
+    struct tm current;
+    localtime_r(&now,&current);
+    strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&current);
+    int n = home ? snprintf(path,sizeof path,"%s/Desktop/iPhone-OS-1-NAND-%s.bin",home,stamp) : -1;
+    if (!home || n < 0 || (size_t)n >= sizeof path ||
+        storage_save_sparse_nand(app->machine.nand,path) != STORAGE_OK) {
+        snprintf(app->storage_message,sizeof app->storage_message,
+                 "NAND export failed. Check the Desktop and app data folder.");
+        return;
+    }
+    snprintf(app->storage_message,sizeof app->storage_message,
+             "NAND image exported to the Desktop.");
+    open_in_finder(path);
+}
+
+static void ui_mouse_action(app_t *app, int x, int y) {
+    if (ui_inside((SDL_Rect){456,91,82,34},x,y)) {
+        app->paused = !app->paused;
+        if (app->audio) SDL_PauseAudioDevice(app->audio,app->paused ? 1 : 0);
+        snprintf(app->status,sizeof app->status,"%s",app->paused ? "Paused." : "Resumed.");
+    } else if (ui_inside((SDL_Rect){544,91,80,34},x,y)) {
+        if (save_checkpoint(app))
+            snprintf(app->storage_message,sizeof app->storage_message,"Machine snapshot and NAND saved.");
+        else
+            snprintf(app->storage_message,sizeof app->storage_message,"Save failed: %.130s",app->status);
+    } else if (ui_inside((SDL_Rect){630,91,82,34},x,y)) {
+        if (reload_checkpoint(app))
+            snprintf(app->storage_message,sizeof app->storage_message,"Saved iPhone restored.");
+        else
+            snprintf(app->storage_message,sizeof app->storage_message,"Restore failed: %.130s",app->status);
+    } else if (ui_inside((SDL_Rect){718,91,96,34},x,y)) {
+        make_screenshot(app);
+        snprintf(app->storage_message,sizeof app->storage_message,"Screenshot requested (F12 also works).");
+    } else if (ui_inside((SDL_Rect){460,145,174,36},x,y)) {
+        app->storage_full_mode = false;
+    } else if (ui_inside((SDL_Rect){638,145,174,36},x,y)) {
+        app->storage_full_mode = true;
+    } else if (!app->storage_full_mode &&
+               ui_inside((SDL_Rect){460,376,352,40},x,y)) {
+        char path[PATH_MAX];
+        if (choose_ipa_file(path,sizeof path)) stage_ipa_file(app,path);
+        else snprintf(app->storage_message,sizeof app->storage_message,
+                      "Choose cancelled. Drag an IPA onto this window instead.");
+    } else if (!app->storage_full_mode &&
+               ui_inside((SDL_Rect){460,425,352,36},x,y)) {
+        open_in_finder(app->packages_dir);
+    } else if (app->storage_full_mode &&
+               ui_inside((SDL_Rect){460,377,352,42},x,y)) {
+        export_nand_image(app);
+    } else if (app->storage_full_mode &&
+               ui_inside((SDL_Rect){460,428,352,36},x,y)) {
+        open_in_finder(app->profile_dir);
+    } else if (ui_inside((SDL_Rect){870,441,360,42},x,y)) {
+        int result = iphone1_camera_start();
+        char message[192];
+        app->camera_state = iphone1_camera_poll(message,sizeof message);
+        snprintf(app->camera_message,sizeof app->camera_message,"%s",
+                 result < 0 ? message : "Waiting for camera permission and capture startup...");
+    } else if (ui_inside((SDL_Rect){870,493,360,42},x,y)) {
+        iphone1_camera_stop();
+        if (app->machine.camera_sensor)
+            s5l_mt9d112_clear_host_frame(app->machine.camera_sensor);
+        app->camera_state = 0;
+        snprintf(app->camera_message,sizeof app->camera_message,"Webcam disconnected.");
+    }
+}
+
 static void update_title(app_t *app) {
     uint64_t now = SDL_GetPerformanceCounter();
     uint64_t frequency = SDL_GetPerformanceFrequency();
@@ -1225,8 +1407,8 @@ static bool start_sdl(app_t *app) {
         return false;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    app->window = SDL_CreateWindow("iPhone OS 1.0", SDL_WINDOWPOS_CENTERED,
-                                   SDL_WINDOWPOS_CENTERED, 640, 960,
+    app->window = SDL_CreateWindow("iPhone OS 1.0 — Native iPhone", SDL_WINDOWPOS_CENTERED,
+                                   SDL_WINDOWPOS_CENTERED, UI_WIDTH, UI_HEIGHT,
                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!app->window) {
         snprintf(app->status, sizeof app->status, "Could not create the iPhone window: %s",
@@ -1242,11 +1424,18 @@ static bool start_sdl(app_t *app) {
                  SDL_GetError());
         return false;
     }
-    (void)SDL_RenderSetLogicalSize(app->renderer, PHONE_WIDTH, PHONE_HEIGHT);
-    (void)SDL_RenderSetIntegerScale(app->renderer, SDL_TRUE);
+    (void)SDL_RenderSetLogicalSize(app->renderer, UI_WIDTH, UI_HEIGHT);
+    (void)SDL_RenderSetIntegerScale(app->renderer, SDL_FALSE);
     app->screen = SDL_CreateTexture(app->renderer, SDL_PIXELFORMAT_RGB24,
                                     SDL_TEXTUREACCESS_STREAMING,
                                     PHONE_WIDTH, PHONE_HEIGHT);
+    app->camera_preview = SDL_CreateTexture(app->renderer, SDL_PIXELFORMAT_RGBA32,
+                                            SDL_TEXTUREACCESS_STREAMING,
+                                            CAMERA_WIDTH, CAMERA_HEIGHT);
+    if (!app->camera_preview) {
+        snprintf(app->camera_message,sizeof app->camera_message,
+                 "Camera preview unavailable: %s",SDL_GetError());
+    }
     if (!app->screen) {
         snprintf(app->status, sizeof app->status, "Could not allocate the guest display texture: %s",
                  SDL_GetError());
@@ -1297,6 +1486,13 @@ static bool configure_paths(app_t *app, const char *resources) {
     int n = snprintf(app->profile_dir, sizeof app->profile_dir, "%s", pref);
     SDL_free(pref);
     if (n < 0 || n >= (int)sizeof app->profile_dir) return false;
+    if (!path_join(app->packages_dir,sizeof app->packages_dir,
+                   app->profile_dir,"Packages")) return false;
+    if (mkdir(app->packages_dir,0700) != 0 && errno != EEXIST) return false;
+    snprintf(app->storage_message,sizeof app->storage_message,
+             "Ready. Drop an IPA here or choose a file.");
+    snprintf(app->camera_message,sizeof app->camera_message,
+             "Not connected. Press Connect to request camera permission.");
     return true;
 }
 
@@ -1328,18 +1524,22 @@ int main(int argc, char **argv) {
         return 1;
     }
     app.rgb = (uint8_t *)malloc(RGB_BYTES);
-    if (!app.rgb || !configure_paths(&app, resources) || !initialize_guest(&app)) {
+    app.camera_rgba = (uint8_t *)malloc(CAMERA_BYTES);
+    if (!app.rgb || !app.camera_rgba ||
+        !configure_paths(&app, resources) || !initialize_guest(&app)) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "iPhone OS 1.0",
                                  app.rgb ? app.status : "Not enough memory for the guest display.",
                                  app.window);
+        free(app.camera_rgba);
         free(app.rgb);
         SDL_Quit();
         return 1;
     }
     app.running = true;
     app.paused = false;
+    SDL_EventState(SDL_DROPFILE,SDL_ENABLE);
     snprintf(app.status, sizeof app.status,
-             "iPhone OS 1.0 is running. Drag to touch. F5 saves; F9 restores; F12 captures.");
+             "Ready. Touch the display, press the Home button, or use Storage and Camera.");
     render(&app);
 
     while (app.running) {
@@ -1352,12 +1552,16 @@ int main(int argc, char **argv) {
     }
 
     release_all_inputs(&app);
+    iphone1_camera_stop();
+    if (app.machine.camera_sensor) s5l_mt9d112_clear_host_frame(app.machine.camera_sensor);
     (void)save_checkpoint(&app);
     if (app.audio) SDL_CloseAudioDevice(app.audio);
+    if (app.camera_preview) SDL_DestroyTexture(app.camera_preview);
     if (app.screen) SDL_DestroyTexture(app.screen);
     if (app.renderer) SDL_DestroyRenderer(app.renderer);
     if (app.window) SDL_DestroyWindow(app.window);
     if (app.machine_ready) s5l8900_free(&app.machine);
+    free(app.camera_rgba);
     free(app.rgb);
     SDL_Quit();
     return 0;
