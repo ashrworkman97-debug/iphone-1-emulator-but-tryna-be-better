@@ -1,5 +1,15 @@
-export const PROFILE_VERSION = 'm68-1a543a-snapshot45';
+export const PROFILE_VERSION = 'm68-1a543a-snapshot49';
 export const LEGACY_PROFILE_VERSION = 'm68-1a543a-snapshot39';
+// Core snapshot readers intentionally support these adjacent historical formats.
+// The C loader performs the actual field/layout migration before restoring them.
+export const COMPATIBLE_PROFILE_VERSIONS = Object.freeze([
+  PROFILE_VERSION,
+  'm68-1a543a-snapshot48',
+  'm68-1a543a-snapshot47',
+  'm68-1a543a-snapshot46',
+  'm68-1a543a-snapshot45',
+  LEGACY_PROFILE_VERSION
+]);
 const DB_NAME = 'iphone-1';
 let database;
 const MAX_CHECKPOINT_BYTES = 512 * 1048576;
