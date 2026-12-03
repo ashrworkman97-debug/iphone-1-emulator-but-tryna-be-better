@@ -267,6 +267,8 @@ typedef struct {
     bool      defer_hash;   /* capture owns a frozen copy; finish it in slices */
     snapshot_status_t err;
     uint32_t version;       /* source/target snapshot format version */
+    uint32_t source_stub_count;
+    bool legacy_clock_stub;
 } sn_io_t;
 
 static bool sn_reading(const sn_io_t *io) {
@@ -1463,6 +1465,8 @@ static void snap_geom(sn_io_t *io, s5l8900_t *m) {
         F64(nand_fingerprint);
     }
 
+    io->source_stub_count = stub_count;
+    io->legacy_clock_stub = false;
     if (sn_reading(io)) {
         if (io->err != SNAP_OK) return;
         bool nand_mismatch = io->version >= 44u &&
@@ -1471,21 +1475,44 @@ static void snap_geom(sn_io_t *io, s5l8900_t *m) {
              nand_pages_per_block != m->nand->pages_per_block ||
              nand_block_count != m->nand->block_count ||
              nand_fingerprint != nand_sparse_fingerprint(m->nand));
+        /* The original October 2026 iPhone snapshot includes a clock1 stub
+         * named "clkrstgen". The current machine has a real clock1 device, so
+         * its live stub list is one entry shorter. v49 serializes that model
+         * directly; older snapshots must consume and discard the retired stub
+         * entry rather than failing the whole machine-layout check. No other
+         * stub-count difference is considered compatible. */
+        bool legacy_clock_stub = io->version < 49u &&
+                                 stub_count == m->stub_count + 1u;
         if (ram_base != m->ram_base || ram_size != m->ram_size ||
-            nor_size != m->nor.size || stub_count != m->stub_count ||
-            nor_base != m->nor_base || page != SNAP_PAGE || nand_mismatch) {
+            nor_size != m->nor.size || nor_base != m->nor_base ||
+            page != SNAP_PAGE || nand_mismatch ||
+            (stub_count != m->stub_count && !legacy_clock_stub)) {
             io->err = SNAP_ERR_GEOMETRY;
             return;
         }
+        io->legacy_clock_stub = legacy_clock_stub;
     }
 
-    /* Each stub window is identified by base/size/name so that a snapshot
-     * taken before a peripheral window was added, renamed, or resized is
-     * refused rather than restored into the wrong backing store. */
-    for (unsigned i = 0; i < m->stub_count && io->err == SNAP_OK; i++) {
-        uint32_t base = m->stubs[i].base, size = m->stubs[i].size;
-        uint32_t nregs = m->stubs[i].nregs;
-        const char *live = m->stubs[i].name ? m->stubs[i].name : "";
+    /* Each stub window is identified by base/size/name. The sole historical
+     * exception is the retired clock1 stub described above; its metadata is
+     * validated and its register payload is consumed without importing it. */
+    unsigned live_index = 0;
+    for (unsigned i = 0; i < io->source_stub_count && io->err == SNAP_OK; i++) {
+        bool retired_clock = io->legacy_clock_stub && i == 0u;
+        s5l_stub_t *stub = NULL;
+        if (!retired_clock) {
+            if (live_index >= m->stub_count) {
+                io->err = SNAP_ERR_GEOMETRY;
+                return;
+            }
+            stub = &m->stubs[live_index++];
+        }
+
+        uint32_t base = retired_clock ? S5L8900_CLOCK_BASE : stub->base;
+        uint32_t size = retired_clock ? S5L8900_DEV_SIZE : stub->size;
+        uint32_t nregs = retired_clock ? S5L8900_DEV_SIZE / 4u : stub->nregs;
+        const char *live = retired_clock ? "clkrstgen" :
+            (stub->name ? stub->name : "");
         uint32_t nlen = (uint32_t)strlen(live);
         char nm[64];
         if (io->mode == SN_SAVE) snprintf(nm, sizeof nm, "%s", live);
@@ -1495,13 +1522,17 @@ static void snap_geom(sn_io_t *io, s5l8900_t *m) {
         FBYTES(nm, nlen);
         if (sn_reading(io) && io->err == SNAP_OK) {
             nm[nlen] = '\0';
-            if (base != m->stubs[i].base || size != m->stubs[i].size ||
-                nregs != m->stubs[i].nregs || strcmp(nm, live) != 0) {
+            if (base != (retired_clock ? S5L8900_CLOCK_BASE : stub->base) ||
+                size != (retired_clock ? S5L8900_DEV_SIZE : stub->size) ||
+                nregs != (retired_clock ? S5L8900_DEV_SIZE / 4u : stub->nregs) ||
+                strcmp(nm, live) != 0) {
                 io->err = SNAP_ERR_GEOMETRY;
                 return;
             }
         }
     }
+    if (sn_reading(io) && io->err == SNAP_OK && live_index != m->stub_count)
+        io->err = SNAP_ERR_GEOMETRY;
 }
 
 static void snap_cpu_sec(sn_io_t *io, s5l8900_t *m) { snap_cpu(io, &m->cpu); }
@@ -1571,8 +1602,27 @@ static void snap_ram(sn_io_t *io, s5l8900_t *m) {
 /* Stub backing stores and their access counters. The identity of each window
  * was already checked in GEOM, so only contents travel here. */
 static void snap_stubs(sn_io_t *io, s5l8900_t *m) {
-    for (unsigned i = 0; i < m->stub_count; i++) {
-        s5l_stub_t *s = &m->stubs[i];
+    unsigned live_index = 0;
+    for (unsigned i = 0; i < io->source_stub_count && io->err == SNAP_OK; i++) {
+        if (io->legacy_clock_stub && i == 0u) {
+            /* v39/v45-v48 saved the clock controller as the first 0x1000-byte
+             * stub. Its state now belongs to snap_clock(), which deliberately
+             * resets it when loading a pre-v49 snapshot. Consume the old
+             * register words and counters without applying them to another
+             * device. */
+            for (uint32_t k = 0; k < S5L8900_DEV_SIZE / 4u; k++) {
+                uint32_t discard = 0;
+                sn_u32(io, &discard);
+            }
+            uint64_t reads = 0, writes = 0, oob = 0;
+            F64(reads); F64(writes); F64(oob);
+            continue;
+        }
+        if (live_index >= m->stub_count) {
+            io->err = SNAP_ERR_GEOMETRY;
+            return;
+        }
+        s5l_stub_t *s = &m->stubs[live_index++];
         if (io->mode == SN_VALIDATE) {
             for (uint32_t k = 0; k < s->nregs; k++) {
                 uint32_t discard = 0;
@@ -1583,6 +1633,8 @@ static void snap_stubs(sn_io_t *io, s5l8900_t *m) {
         }
         F64(s->reads); F64(s->writes); F64(s->oob);
     }
+    if (io->err == SNAP_OK && live_index != m->stub_count)
+        io->err = SNAP_ERR_GEOMETRY;
 }
 
 /* --------------------------------------------------------- the payload --- */
