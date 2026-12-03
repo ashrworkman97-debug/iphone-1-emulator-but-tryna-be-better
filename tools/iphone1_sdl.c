@@ -808,7 +808,7 @@ static void set_touch_from_window(app_t *app, int window_x, int window_y, bool d
     if (down && !app->mouse_down && !ui_inside(screen, x, y)) return;
 
     uint16_t guest_x = 0u, guest_y = 0u;
-    if (!map_guest_screen_point(x, y, !down, &guest_x, &guest_y)) return;
+    if (!map_guest_screen_point(x, y, true, &guest_x, &guest_y)) return;
 
     touch_state_t next = {0};
     if (down) {
@@ -1499,7 +1499,6 @@ static void run_guest_budget(app_t *app) {
 }
 
 static bool start_sdl(app_t *app) {
-    SDL_AudioSpec wanted;
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
         snprintf(app->status, sizeof app->status, "SDL initialization failed: %s", SDL_GetError());
@@ -1540,15 +1539,20 @@ static bool start_sdl(app_t *app) {
                  SDL_GetError());
         return false;
     }
+    return true;
+}
+
+static void start_audio(app_t *app) {
+    SDL_AudioSpec wanted;
     memset(&wanted, 0, sizeof wanted);
     wanted.freq = (int)s5l8900_audio_rate(&app->machine);
+    if (wanted.freq <= 0) wanted.freq = 44100;
     wanted.format = AUDIO_S16LSB;
     wanted.channels = 2u;
     wanted.samples = 1024u;
-    app->audio = SDL_OpenAudioDevice(NULL, 0, &wanted, NULL, 0);
-    if (app->audio) SDL_PauseAudioDevice(app->audio, 0);
-    else fprintf(stderr, "Audio output unavailable: %s\n", SDL_GetError());
-    return true;
+    app->audio = SDL_OpenAudioDevice(NULL,0,&wanted,NULL,0);
+    if (app->audio) SDL_PauseAudioDevice(app->audio,0);
+    else fprintf(stderr,"Audio output unavailable: %s\\n",SDL_GetError());
 }
 
 static char *default_resources_path(void) {
@@ -1634,6 +1638,7 @@ int main(int argc, char **argv) {
         SDL_Quit();
         return 1;
     }
+    start_audio(&app);
     app.running = true;
     app.paused = false;
     SDL_EventState(SDL_DROPFILE,SDL_ENABLE);
