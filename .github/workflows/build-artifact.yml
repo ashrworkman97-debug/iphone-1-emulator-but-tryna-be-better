@@ -74,8 +74,9 @@ jobs:
             <key>CFBundleName</key><string>iPhone OS 1.0</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>1.0</string>
-            <key>CFBundleVersion</key><string>2</string>
+            <key>CFBundleVersion</key><string>3</string>
             <key>LSMinimumSystemVersion</key><string>10.15</string>
+            <key>NSCameraUsageDescription</key><string>Connect the original iPhone emulator to your Mac camera when you press Connect Webcam.</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
