@@ -750,6 +750,149 @@ static void test_stub_windows_round_trip(void) {
     s5l8900_free(a); s5l8900_free(b);
 }
 
+/* The factory snapshot predates the real clock1 model. Its GEOM section
+ * describes three stubs (clkrstgen, miu, edgeic), and its STUB section starts
+ * with the old clock register bank. Build that exact v48 wire shape from a
+ * current snapshot, then prove the current loader migrates it without
+ * confusing the retired clock registers with miu/edgeic. */
+static void test_legacy_clock_stub_snapshot_migrates(void) {
+    const uint32_t TAG_MACH_TEST = 0x4843414du; /* "MACH" */
+    const uint32_t TAG_GEOM_TEST = 0x4d4f4547u; /* "GEOM" */
+    const uint32_t TAG_STUB_TEST = 0x42455453u; /* "STUB" */
+    const size_t clock_state_bytes =
+        S5L_CLOCK_WORDS * 4u + 4u * 8u +
+        S5L_CLOCK_UNKNOWN * 4u + 4u;
+    const size_t mach_tail_bytes =
+        16u + S5L_UNMAPPED_LOG * 4u + 4u + 1u +
+        S5L_DEVLOG * 9u + 4u + 4u + 4u + 8u + 4u;
+    const uint32_t retired_stub_regs = S5L8900_DEV_SIZE / 4u;
+    const size_t retired_name_bytes = sizeof("clkrstgen") - 1u;
+    const size_t retired_geom_bytes = 16u + retired_name_bytes;
+    const size_t retired_stub_bytes =
+        (size_t)retired_stub_regs * 4u + 3u * 8u;
+
+    s5l8900_t source, restored;
+    CHECK(s5l8900_init(&source, 0u, RAMSZ), "initialize legacy snapshot source");
+    CHECK(s5l8900_init(&restored, 0u, RAMSZ), "initialize legacy snapshot target");
+    if (!source.ram || !restored.ram) {
+        s5l8900_free(&source);
+        s5l8900_free(&restored);
+        return;
+    }
+    CHECK(source.stub_count == 2u, "current M68 machine has %u stubs, expected miu and edgeic",
+          source.stub_count);
+    if (source.stub_count != 2u) {
+        s5l8900_free(&source);
+        s5l8900_free(&restored);
+        return;
+    }
+    source.stubs[0].regs[0] = 0x11223344u;
+    source.stubs[0].reads = 11u; source.stubs[0].writes = 12u; source.stubs[0].oob = 13u;
+    source.stubs[1].regs[1] = 0x55667788u;
+    source.stubs[1].reads = 21u; source.stubs[1].writes = 22u; source.stubs[1].oob = 23u;
+
+    uint8_t *modern = NULL;
+    size_t modern_len = 0u;
+    CHECK(snapshot_save_mem(&source, &modern, &modern_len) == SNAP_OK,
+          "save current snapshot before legacy conversion");
+    if (!modern) {
+        s5l8900_free(&source);
+        s5l8900_free(&restored);
+        return;
+    }
+
+    uint8_t *legacy = malloc(modern_len + retired_geom_bytes + retired_stub_bytes);
+    CHECK(legacy != NULL, "allocate transformed legacy snapshot");
+    if (!legacy) {
+        free(modern);
+        s5l8900_free(&source);
+        s5l8900_free(&restored);
+        return;
+    }
+    memcpy(legacy, modern, modern_len);
+    size_t legacy_len = modern_len;
+
+    /* v48 ends MACH immediately before the new clock1 device state. */
+    size_t mach = find_section(legacy, legacy_len, TAG_MACH_TEST);
+    CHECK(mach != 0u, "find MACH section");
+    if (!mach) goto legacy_cleanup;
+    uint64_t mach_len = rd64le(legacy + mach + 8u);
+    if (mach_len < clock_state_bytes + mach_tail_bytes) {
+        CHECK(false, "MACH section is too short to contain the v49 clock state");
+        goto legacy_cleanup;
+    }
+    size_t clock_at = mach + 16u + (size_t)mach_len -
+                      mach_tail_bytes - clock_state_bytes;
+    memmove(legacy + clock_at, legacy + clock_at + clock_state_bytes,
+            legacy_len - clock_at - clock_state_bytes);
+    legacy_len -= clock_state_bytes;
+    wr64le(legacy + mach + 8u, mach_len - clock_state_bytes);
+    wr64le(legacy + 24u, rd64le(legacy + 24u) - clock_state_bytes);
+
+    /* Insert the retired clkrstgen metadata before the current miu/edgeic
+     * entries. Its old register bank is 0x1000 bytes / four bytes per word. */
+    size_t geom = find_section(legacy, legacy_len, TAG_GEOM_TEST);
+    CHECK(geom != 0u, "find GEOM section");
+    if (!geom) goto legacy_cleanup;
+    size_t geom_insert = geom + 16u + 48u; /* fixed fields plus NAND geometry */
+    memmove(legacy + geom_insert + retired_geom_bytes,
+            legacy + geom_insert, legacy_len - geom_insert);
+    legacy_len += retired_geom_bytes;
+    wr64le(legacy + geom + 8u, rd64le(legacy + geom + 8u) + retired_geom_bytes);
+    wr64le(legacy + 24u, rd64le(legacy + 24u) + retired_geom_bytes);
+    wr32le(legacy + geom + 16u + 12u, 3u);
+    wr32le(legacy + geom_insert, S5L8900_CLOCK_BASE);
+    wr32le(legacy + geom_insert + 4u, S5L8900_DEV_SIZE);
+    wr32le(legacy + geom_insert + 8u, retired_stub_regs);
+    wr32le(legacy + geom_insert + 12u, (uint32_t)retired_name_bytes);
+    memcpy(legacy + geom_insert + 16u, "clkrstgen", retired_name_bytes);
+
+    /* The STUB payload carries register words followed by three 64-bit
+     * counters. Insert a conspicuous retired clock payload to prove it is
+     * consumed and not accidentally assigned to the live miu device. */
+    size_t stubs = find_section(legacy, legacy_len, TAG_STUB_TEST);
+    CHECK(stubs != 0u, "find STUB section");
+    if (!stubs) goto legacy_cleanup;
+    size_t stub_insert = stubs + 16u;
+    memmove(legacy + stub_insert + retired_stub_bytes,
+            legacy + stub_insert, legacy_len - stub_insert);
+    legacy_len += retired_stub_bytes;
+    wr64le(legacy + stubs + 8u, rd64le(legacy + stubs + 8u) + retired_stub_bytes);
+    wr64le(legacy + 24u, rd64le(legacy + 24u) + retired_stub_bytes);
+    for (uint32_t i = 0; i < retired_stub_regs; i++)
+        wr32le(legacy + stub_insert + (size_t)i * 4u, 0xc1000000u + i);
+    wr64le(legacy + stub_insert + (size_t)retired_stub_regs * 4u, 101u);
+    wr64le(legacy + stub_insert + (size_t)retired_stub_regs * 4u + 8u, 102u);
+    wr64le(legacy + stub_insert + (size_t)retired_stub_regs * 4u + 16u, 103u);
+
+    wr32le(legacy + 16u, 48u);
+    refresh_snapshot_hash(legacy, legacy_len);
+    CHECK(snapshot_load_mem(&restored, legacy, legacy_len) == SNAP_OK,
+          "v48 clock-stub snapshot migration: %s",
+          snapshot_strerror(snapshot_load_mem(&restored, legacy, legacy_len)));
+    CHECK(restored.stubs[0].regs[0] == 0x11223344u &&
+          restored.stubs[0].reads == 11u &&
+          restored.stubs[0].writes == 12u &&
+          restored.stubs[0].oob == 13u,
+          "legacy clock data overwrote the live miu stub");
+    CHECK(restored.stubs[1].regs[1] == 0x55667788u &&
+          restored.stubs[1].reads == 21u &&
+          restored.stubs[1].writes == 22u &&
+          restored.stubs[1].oob == 23u,
+          "legacy clock insertion shifted the live edgeic stub");
+    CHECK(restored.clock.regs[S5L8900_CLOCK_CL2_GATES / 4u] ==
+              S5L_CLOCK_RESET_CL2 &&
+          restored.clock.regs[S5L8900_CLOCK_CL3_GATES / 4u] ==
+              S5L_CLOCK_RESET_CL3,
+          "pre-v49 clock state did not use the modeled device's reset state");
+
+legacy_cleanup:
+    free(legacy);
+    free(modern);
+    s5l8900_free(&source);
+    s5l8900_free(&restored);
+}
+
 /* RAM has three page classes; exercise all three and the final full-page byte. */
 static void test_ram_round_trips(void) {
     s5l8900_t ma, mb;
@@ -1264,6 +1407,7 @@ int main(void) {
     test_device_state_round_trips();
     test_tvout_snapshot_invariants();
     test_stub_windows_round_trip();
+    test_legacy_clock_stub_snapshot_migrates();
     test_ram_round_trips();
     test_partial_ram_pages();
     test_nor_round_trips();
