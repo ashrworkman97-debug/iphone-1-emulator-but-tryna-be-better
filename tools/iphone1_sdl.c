@@ -313,7 +313,7 @@ static bool write_ppm(const char *path, const uint8_t *rgb) {
 }
 
 static void update_input_releases(app_t *app);
-static void press_button(app_t *app, unsigned which);
+static bool press_button(app_t *app, unsigned which);
 
 static bool wait_for_button_ready(app_t *app, unsigned which) {
     unsigned line = s5l_button_line(which);
@@ -407,7 +407,13 @@ static int self_test(const char *resources) {
         free(app.rgb);
         return 2;
     }
-    press_button(&app, S5L_BUTTON_MENU);
+    if (!press_button(&app, S5L_BUTTON_MENU)) {
+        fprintf(stderr, "FAIL native Home-button press was rejected by the GPIO model (%s)\\n",
+                app.status);
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
     for (unsigned attempt = 0u; attempt < 256u &&
          app.button_release_pending[S5L_BUTTON_MENU]; attempt++) {
         arm_status_t button_status = ARM_OK;
@@ -487,15 +493,16 @@ static void update_input_releases(app_t *app) {
     }
 }
 
-static void press_button(app_t *app, unsigned which) {
-    if (which >= S5L_BUTTON_COUNT || app->button_down[which]) return;
+static bool press_button(app_t *app, unsigned which) {
+    if (which >= S5L_BUTTON_COUNT || app->button_down[which]) return false;
     if (s5l8900_set_button(&app->machine, which, true)) {
         app->button_down[which] = true;
         app->button_release_pending[which] = true;
         app->button_down_ticks[which] = app->machine.timer.ticks;
-    } else {
-        snprintf(app->status, sizeof app->status, "iPhone button %u is busy; try again.", which);
+        return true;
     }
+    snprintf(app->status, sizeof app->status, "iPhone button %u is busy; try again.", which);
+    return false;
 }
 
 static void release_all_inputs(app_t *app) {
