@@ -139,6 +139,11 @@
         </div>
         <div id="storage-full" class="storage-view" hidden>
           <div class="storage-notice">
+            <strong>Raw NAND access</strong>
+            <p>Download a byte-for-byte image of the emulated iPhone NAND. This is a raw flash image, not a browsable folder view; changing individual files and installing IPA packages still require the filesystem bridge.</p>
+            <button id="nand-export" class="text-button" type="button" disabled>Download NAND image (.bin)</button>
+          </div>
+          <div class="storage-notice">
             <strong>Guest filesystem access is not connected yet.</strong>
             <p>Full Access will expose the emulated iPhone's files when its writable storage bridge is ready. Packages listed here are staged in this browser, not on the phone's disk.</p>
           </div>
