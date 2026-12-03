@@ -5,6 +5,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 
+#include <stdio.h>
 #include <string.h>
 
 #define CAMERA_WIDTH 320
