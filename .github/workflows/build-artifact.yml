@@ -49,14 +49,21 @@ jobs:
           emcmake cmake -S . -B web/build -DIPHONE1_WEB=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build web/build --parallel 3
           node web/smoke.mjs
+      - name: Test the Mac app's local HTTP server
+        run: |
+          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
+            -framework Network macos/LocalHTTPServer.swift \
+            macos/tests/LocalHTTPServerTests.swift \
+            -o /tmp/iphone1-local-http-server-tests
+          /tmp/iphone1-local-http-server-tests
       - name: Assemble native macOS application bundle
         run: |
           APP="dist/iPhone OS 1.0.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/WebRoot"
-          cp macos/IPhoneOS1.swift /tmp/IPhoneOS1.swift
-          swiftc -O -target x86_64-apple-macosx10.15 \
+          swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
             -framework Cocoa -framework WebKit -framework Network \
-            /tmp/IPhoneOS1.swift -o "$APP/Contents/MacOS/IPhoneOS1"
+            macos/LocalHTTPServer.swift macos/IPhoneOS1.swift \
+            -o "$APP/Contents/MacOS/IPhoneOS1"
           ditto web "$APP/Contents/Resources/WebRoot"
           rm -rf "$APP/Contents/Resources/WebRoot/build"
           cat > "$APP/Contents/Info.plist" <<'PLIST'
