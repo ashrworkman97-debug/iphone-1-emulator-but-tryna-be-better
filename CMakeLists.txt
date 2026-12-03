@@ -60,7 +60,7 @@ if(IPHONE1_WEB)
     set(IPHONE1_WEB_DIST "${CMAKE_SOURCE_DIR}/web/dist" CACHE PATH
         "WebAssembly output directory (isolated comparisons can build target emu here)")
     file(GENERATE OUTPUT "${IPHONE1_WEB_DIST}/package.json"
-         CONTENT "{\\"type\\":\\"commonjs\\"}\\n")
+         CONTENT "{\"type\":\"commonjs\"}\n")
     add_executable(emu web/emu_api.c)
     target_link_libraries(emu PRIVATE emucore)
     if(IPHONE1_WASM_JIT)
