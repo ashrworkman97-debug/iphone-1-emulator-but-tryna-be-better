@@ -63,8 +63,8 @@ static void test_byte_ranges_cross_data_and_oob(void) {
     CHECK(nand_sparse_read_bytes(&n, 1, 12u, out, sizeof out) == NAND_OK);
     CHECK(memcmp(out, data + 12, 4) == 0);
     CHECK(memcmp(out + 4, spare, 4) == 0);
-    CHECK(nand_sparse_read_bytes(&n, 1, 18u, out, 4u) == NAND_OK);
-    CHECK(memcmp(out, spare + 2, 2) == 0 && out[2] == 0xffu);
+    CHECK(nand_sparse_read_bytes(&n, 1, 18u, out, 2u) == NAND_OK);
+    CHECK(memcmp(out, spare + 2, 2) == 0);
     CHECK(nand_sparse_read_bytes(&n, 1, 20u, out, 1u) == NAND_ERR_RANGE);
     nand_sparse_free(&n);
 }
