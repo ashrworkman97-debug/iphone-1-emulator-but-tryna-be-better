@@ -11,7 +11,9 @@ permissions:
 jobs:
   native:
     name: Native C build and tests
-    runs-on: ubuntu-latest
+    # Build on the older glibc baseline for compatibility with Debian 12/13
+    # and other older Linux distributions.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Configure native build
