@@ -10,8 +10,33 @@ if(IPHONE1_SDL_TARGET)
     target_compile_definitions(iphone1_sdl PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(iphone1_sdl PRIVATE emucore ${IPHONE1_SDL_TARGET})
     if(APPLE)
-        target_sources(iphone1_sdl PRIVATE iphone1_camera.m)
-        set_source_files_properties(iphone1_camera.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        # CMake's Objective-C language module is inconsistent on the
+        # macOS-hosted cross project. Compile the one AVFoundation bridge
+        # with the same Apple Clang toolchain as an explicit object step.
+        set(IPHONE1_CAMERA_OBJC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/iphone1_camera_objc.o")
+        set(IPHONE1_CAMERA_OBJC_FLAGS -x objective-c -fobjc-arc -fblocks)
+        foreach(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+            list(APPEND IPHONE1_CAMERA_OBJC_FLAGS -arch "${_arch}")
+        endforeach()
+        if(CMAKE_OSX_DEPLOYMENT_TARGET)
+            list(APPEND IPHONE1_CAMERA_OBJC_FLAGS
+                 "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        endif()
+        if(CMAKE_OSX_SYSROOT)
+            list(APPEND IPHONE1_CAMERA_OBJC_FLAGS -isysroot "${CMAKE_OSX_SYSROOT}")
+        endif()
+        add_custom_command(
+            OUTPUT "${IPHONE1_CAMERA_OBJC_OBJECT}"
+            COMMAND "${CMAKE_C_COMPILER}" ${IPHONE1_CAMERA_OBJC_FLAGS}
+                    -c "${CMAKE_CURRENT_SOURCE_DIR}/iphone1_camera.m"
+                    -o "${IPHONE1_CAMERA_OBJC_OBJECT}"
+            DEPENDS iphone1_camera.m iphone1_camera.h
+            COMMENT "Compiling the native AVFoundation camera bridge"
+            VERBATIM
+        )
+        set_source_files_properties("${IPHONE1_CAMERA_OBJC_OBJECT}"
+            PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+        target_sources(iphone1_sdl PRIVATE "${IPHONE1_CAMERA_OBJC_OBJECT}")
         target_link_libraries(iphone1_sdl PRIVATE
             "-framework AVFoundation"
             "-framework Foundation"
