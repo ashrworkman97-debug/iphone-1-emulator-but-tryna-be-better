@@ -10,7 +10,6 @@ if(IPHONE1_SDL_TARGET)
     target_compile_definitions(iphone1_sdl PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(iphone1_sdl PRIVATE emucore ${IPHONE1_SDL_TARGET})
     if(APPLE)
-        enable_language(OBJC)
         target_sources(iphone1_sdl PRIVATE iphone1_camera.m)
         set_source_files_properties(iphone1_camera.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
         target_link_libraries(iphone1_sdl PRIVATE
