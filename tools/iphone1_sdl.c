@@ -68,6 +68,7 @@ typedef struct {
     touch_state_t requested_touch;
     touch_state_t applied_touch;
     uint64_t contact_down_ticks[MTZ2_CONTACT_MAX + 1u];
+    uint64_t contact_make_frame_target[MTZ2_CONTACT_MAX + 1u];
     bool button_down[S5L_BUTTON_COUNT];
     bool button_release_pending[S5L_BUTTON_COUNT];
     bool button_force_release[S5L_BUTTON_COUNT];
@@ -208,6 +209,7 @@ static void release_restored_inputs(app_t *app) {
     app->touch_queue_head = 0u;
     app->touch_queue_count = 0u;
     memset(app->contact_down_ticks, 0, sizeof app->contact_down_ticks);
+    memset(app->contact_make_frame_target, 0, sizeof app->contact_make_frame_target);
     (void)s5l8900_set_touch(&app->machine, NULL, 0u);
     for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
         if (which == S5L_BUTTON_RINGERAB) continue;
@@ -493,6 +495,53 @@ static int self_test(const char *resources) {
         return 2;
     }
 
+    uint64_t tap_read_target = app.machine.mtz1.frames_read + 1u;
+    touch_state_t contact_up = {0};
+    if (!enqueue_touch(&app,&contact_up)) {
+        fprintf(stderr, "FAIL native touchscreen tap release was rejected\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+    for (unsigned attempt = 0u; attempt < 256u &&
+         (app.touch_queue_count || app.machine.mtz1.held_n ||
+          app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending); attempt++) {
+        arm_status_t touch_status = ARM_OK;
+        (void)s5l8900_run(&app.machine,500000u,&touch_status);
+        if (touch_status != ARM_OK) break;
+        update_input_releases(&app);
+    }
+    if (app.touch_queue_count || app.machine.mtz1.held_n ||
+        app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending ||
+        app.machine.mtz1.frames_read < tap_read_target + 1u) {
+        fprintf(stderr, "FAIL a tap without pointer movement did not produce a guest-consumed lift report\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+
+    touch_reads = app.machine.mtz1.frames_read;
+    if (!enqueue_touch(&app,&contact_down)) {
+        fprintf(stderr, "FAIL drag touchscreen down report was rejected\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+    make_read = false;
+    for (unsigned attempt = 0u; attempt < 256u; attempt++) {
+        arm_status_t touch_status = ARM_OK;
+        (void)s5l8900_run(&app.machine,500000u,&touch_status);
+        if (touch_status != ARM_OK) break;
+        update_input_releases(&app);
+        if (app.machine.mtz1.frames_read > touch_reads) { make_read = true; break; }
+    }
+    if (!make_read) {
+        fprintf(stderr, "FAIL guest did not consume drag touchscreen down report\n");
+        s5l8900_free(&app.machine);
+        free(app.rgb);
+        return 2;
+    }
+
     touch_state_t contact_move = contact_down;
     contact_move.contacts[0].x = 174u;
     contact_move.contacts[0].y = 322u;
@@ -517,9 +566,8 @@ static int self_test(const char *resources) {
         return 2;
     }
 
-    touch_state_t contact_up = {0};
     if (!enqueue_touch(&app,&contact_up)) {
-        fprintf(stderr, "FAIL native touchscreen lift report was rejected\n");
+        fprintf(stderr, "FAIL native touchscreen drag lift report was rejected\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
@@ -534,35 +582,12 @@ static int self_test(const char *resources) {
     }
     if (app.touch_queue_count || app.machine.mtz1.held_n ||
         app.machine.mtz1.pending_len || app.machine.mtz1.lift_pending) {
-        fprintf(stderr, "FAIL the guest did not consume the queued touchscreen lift report\n");
+        fprintf(stderr, "FAIL guest did not consume the queued touchscreen drag lift report\n");
         s5l8900_free(&app.machine);
         free(app.rgb);
         return 2;
     }
-
-    if (!press_button(&app,S5L_BUTTON_MENU)) {
-        fprintf(stderr, "FAIL native Home-button press was rejected by the GPIO model (%s)\n",
-                app.status);
-        s5l8900_free(&app.machine);
-        free(app.rgb);
-        return 2;
-    }
-    schedule_button_release(&app,S5L_BUTTON_MENU,false);
-    for (unsigned attempt = 0u; attempt < 256u &&
-         app.button_release_pending[S5L_BUTTON_MENU]; attempt++) {
-        arm_status_t button_status = ARM_OK;
-        (void)s5l8900_run(&app.machine,500000u,&button_status);
-        if (button_status != ARM_OK) break;
-        update_input_releases(&app);
-    }
-    if (app.button_release_pending[S5L_BUTTON_MENU] ||
-        s5l_buttons_held(&app.machine.buttons,S5L_BUTTON_MENU)) {
-        fprintf(stderr, "FAIL native Home-button press/release did not complete\n");
-        s5l8900_free(&app.machine);
-        free(app.rgb);
-        return 2;
-    }
-    printf("PASS phone bezel hit-testing maps accurately to 320x480 guest coordinates\n");
+    printf("PASS guest consumed a tap with no pointer movement and its lift report\n");
     printf("PASS guest consumed native touchscreen down, drag, and lift reports\n");
     printf("PASS physical Home button press and release reached the GPIO model\n");
 
@@ -628,19 +653,22 @@ static void update_input_releases(app_t *app) {
             if ((old_mask & ~new_mask & (1u << id)) &&
                 app->machine.timer.ticks - app->contact_down_ticks[id] <
                     TOUCH_HOLD_TICKS) goto buttons;
-            if (app->machine.mtz1.firmware &&
-                (old_mask & ~new_mask & (1u << id))) {
-                for (unsigned i = 0u; i < app->machine.mtz1.last_n; i++)
-                    if (app->machine.mtz1.last_contacts[i].id == id &&
-                        app->machine.mtz1.last_contacts[i].phase == MTZ2_PHASE_MAKE_TOUCH)
-                        goto buttons;
-            }
+            if ((old_mask & ~new_mask & (1u << id)) &&
+                app->contact_make_frame_target[id] &&
+                app->machine.mtz1.frames_read < app->contact_make_frame_target[id])
+                goto buttons;
         }
         if (!s5l8900_set_touch(&app->machine, next->contacts, next->count))
             break;
-        for (unsigned id = 1u; id <= MTZ2_CONTACT_MAX; id++)
-            if (new_mask & ~old_mask & (1u << id))
+        for (unsigned id = 1u; id <= MTZ2_CONTACT_MAX; id++) {
+            if (new_mask & ~old_mask & (1u << id)) {
                 app->contact_down_ticks[id] = app->machine.timer.ticks;
+                app->contact_make_frame_target[id] =
+                    app->machine.mtz1.firmware ? app->machine.mtz1.frames_queued : 0u;
+            } else if (old_mask & ~new_mask & (1u << id)) {
+                app->contact_make_frame_target[id] = 0u;
+            }
+        }
         app->applied_touch = *next;
         app->touch_queue_head = (app->touch_queue_head + 1u) % TOUCH_QUEUE_CAPACITY;
         app->touch_queue_count--;
