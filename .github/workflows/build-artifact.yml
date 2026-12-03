@@ -29,36 +29,29 @@ jobs:
           retention-days: 14
 
   macos-app:
+    needs: web
     name: macOS graphical app (Catalina, Intel)
     runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.15'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-          cache: npm
-      - name: Install JavaScript build dependencies
-        run: npm ci
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '4.0.16'
-      - name: Build the iPhone OS WebAssembly engine
-        run: |
-          emcmake cmake -S . -B web/build -DIPHONE1_WEB=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build web/build --parallel 3
-          node web/smoke.mjs
+          name: iphone-os1-web-build
+          path: dist/web-artifact
       - name: Assemble native macOS application bundle
         run: |
           APP="dist/iPhone OS 1.0.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/WebRoot"
+          tar -xzf dist/web-artifact/iphone-os1-web-build.tar.gz \
+            -C "$APP/Contents/Resources/WebRoot"
+          test -f "$APP/Contents/Resources/WebRoot/dist/emu.wasm"
+          test -f "$APP/Contents/Resources/WebRoot/firmware/home_1A543a.snap.gz.part0"
           swiftc -swift-version 5 -O -target x86_64-apple-macosx10.15 \
             -framework Cocoa -framework WebKit -framework Network \
             macos/LocalHTTPServer.swift macos/IPhoneOS1.swift macos/main.swift \
             -o "$APP/Contents/MacOS/IPhoneOS1"
-          ditto web "$APP/Contents/Resources/WebRoot"
-          rm -rf "$APP/Contents/Resources/WebRoot/build"
           cat > "$APP/Contents/Info.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
