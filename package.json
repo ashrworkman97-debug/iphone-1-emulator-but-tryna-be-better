@@ -21,6 +21,7 @@
     "test:jit-replay": "node tools/jit/replay.mjs",
     "test:checkpoint-worker": "node web/tests/checkpoint-worker.mjs",
     "test:recovery-ui": "node web/tests/recovery-ui.mjs",
+    "test:snapshot-consent": "node web/tests/snapshot-consent.mjs",
     "test:input-feedback": "node web/tests/input-feedback.mjs",
     "build:cdn": "node tools/build-cdn.mjs",
     "test:cdn:unit": "node --test tools/tests/build-cdn.test.mjs",
