@@ -995,6 +995,14 @@ static void ui_text(SDL_Renderer *r, int x, int y, const char *text,
     }
 }
 
+static void ui_text_fit(SDL_Renderer *r, int x, int y, const char *text,
+                        size_t max_chars, SDL_Color color) {
+    char visible[128];
+    if (max_chars >= sizeof visible) max_chars = sizeof visible - 1u;
+    snprintf(visible,sizeof visible,"%.*s",(int)max_chars,text ? text : "");
+    ui_text(r,x,y,visible,1,color);
+}
+
 static void ui_fill(SDL_Renderer *r, SDL_Rect rect, SDL_Color color) {
     SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
     SDL_RenderFillRect(r, &rect);
@@ -1209,7 +1217,7 @@ static void draw_storage_panel(app_t *app) {
         ui_text(r,461,491,"FILE-LEVEL GUEST BROWSING IS NOT",1,(SDL_Color){94,103,112,255});
         ui_text(r,461,509,"CONNECTED. NAND EXPORT IS A RAW",1,(SDL_Color){94,103,112,255});
         ui_text(r,461,527,"BACKUP, NOT A FOLDER VIEW.",1,(SDL_Color){94,103,112,255});
-        ui_text(r,461,575,app->storage_message,1,(SDL_Color){65,103,139,255});
+        ui_text_fit(r,461,575,app->storage_message,56u,(SDL_Color){65,103,139,255});
     }
 }
 
@@ -1224,7 +1232,7 @@ static void draw_camera_panel(app_t *app) {
         ui_round_fill(r,frame,3,(SDL_Color){11,14,17,255});
         ui_text(r,970,222,"CAMERA IS OFF",2,(SDL_Color){129,141,153,255});
     }
-    ui_text(r,870,388,app->camera_message,1,(SDL_Color){71,93,114,255});
+    ui_text_fit(r,870,388,app->camera_message,58u,(SDL_Color){71,93,114,255});
     ui_button(r,(SDL_Rect){870,441,360,42},"CONNECT WEBCAM",app->camera_state == 1,true);
     ui_button(r,(SDL_Rect){870,493,360,42},"DISCONNECT",false,false);
     ui_text(r,870,558,"CAMERA PERMISSION IS ONLY REQUESTED",1,(SDL_Color){92,100,108,255});
@@ -1242,13 +1250,12 @@ static void update_camera(app_t *app) {
     if (state == 2 && app->camera_rgba) {
         int fresh = iphone1_camera_read(app->camera_rgba,CAMERA_BYTES);
         if (fresh > 0) {
-            if (app->machine.camera_sensor &&
-                s5l_mt9d112_set_host_frame(app->machine.camera_sensor,
-                                           app->camera_rgba,CAMERA_WIDTH,CAMERA_HEIGHT)) {
-                if (app->camera_preview)
-                    (void)SDL_UpdateTexture(app->camera_preview,NULL,app->camera_rgba,
-                                            CAMERA_WIDTH * 4u);
-            }
+            if (app->camera_preview)
+                (void)SDL_UpdateTexture(app->camera_preview,NULL,app->camera_rgba,
+                                        CAMERA_WIDTH * 4u);
+            if (app->machine.camera_sensor)
+                (void)s5l_mt9d112_set_host_frame(app->machine.camera_sensor,
+                                                 app->camera_rgba,CAMERA_WIDTH,CAMERA_HEIGHT);
         }
     } else if (state != 2 && app->machine.camera_sensor) {
         s5l_mt9d112_clear_host_frame(app->machine.camera_sensor);
