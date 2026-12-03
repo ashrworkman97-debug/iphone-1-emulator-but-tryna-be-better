@@ -1,8 +1,10 @@
 #include "board.h"
 #include "snapshot.h"
 #include "storage.h"
+#include "iphone1_camera.h"
 
 #include <SDL.h>
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -10,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -18,9 +21,21 @@
 #define PHONE_WIDTH 320u
 #define PHONE_HEIGHT 480u
 #define RGB_BYTES (PHONE_WIDTH * PHONE_HEIGHT * 3u)
+#define CAMERA_WIDTH 320u
+#define CAMERA_HEIGHT 240u
+#define CAMERA_BYTES (CAMERA_WIDTH * CAMERA_HEIGHT * 4u)
 #define RUN_SLICE 100000u
-#define TOUCH_MIN_MS 20u
-#define BUTTON_HOLD_MS 100u
+#define TOUCH_HOLD_TICKS 120000u
+#define BUTTON_HOLD_TICKS 600000u
+#define TOUCH_QUEUE_CAPACITY 64u
+#define UI_WIDTH 1280
+#define UI_HEIGHT 760
+
+typedef struct {
+    s5l_mt_contact_t contacts[MTZ2_CONTACT_MAX];
+    unsigned count;
+    bool motion;
+} touch_state_t;
 
 typedef struct {
     s5l8900_t machine;
@@ -28,21 +43,35 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *screen;
+    SDL_Texture *camera_preview;
     SDL_AudioDeviceID audio;
     char resources[PATH_MAX];
     char profile_dir[PATH_MAX];
+    char packages_dir[PATH_MAX];
     char home_snapshot[PATH_MAX];
     char current_generation[128];
     uint8_t *rgb;
+    uint8_t *camera_rgba;
     bool running;
     bool paused;
     bool mouse_down;
-    bool touch_release_pending;
-    uint64_t touch_down_ticks;
+    bool mouse_button_active;
+    unsigned mouse_button_which;
+    touch_state_t touch_queue[TOUCH_QUEUE_CAPACITY];
+    unsigned touch_queue_head;
+    unsigned touch_queue_count;
+    touch_state_t requested_touch;
+    touch_state_t applied_touch;
+    uint64_t contact_down_ticks[MTZ2_CONTACT_MAX + 1u];
     bool button_down[S5L_BUTTON_COUNT];
     bool button_release_pending[S5L_BUTTON_COUNT];
+    bool button_force_release[S5L_BUTTON_COUNT];
     uint64_t button_down_ticks[S5L_BUTTON_COUNT];
     bool ringer_state;
+    bool storage_full_mode;
+    int camera_state;
+    char camera_message[192];
+    char storage_message[192];
     uint64_t last_stats_counter;
     uint64_t last_stats_cycles;
     double instructions_per_second;
@@ -169,23 +198,25 @@ static bool reset_machine(app_t *app) {
 }
 
 static void release_restored_inputs(app_t *app) {
+    memset(&app->requested_touch, 0, sizeof app->requested_touch);
+    memset(&app->applied_touch, 0, sizeof app->applied_touch);
+    app->touch_queue_head = 0u;
+    app->touch_queue_count = 0u;
+    memset(app->contact_down_ticks, 0, sizeof app->contact_down_ticks);
     (void)s5l8900_set_touch(&app->machine, NULL, 0u);
     for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
         if (which == S5L_BUTTON_RINGERAB) continue;
         if (s5l_buttons_held(&app->machine.buttons, which)) {
-            /* A checkpoint can preserve a held switch while its interrupt is
-             * pending. Queue the release and retry it as the guest services
-             * that edge; do not discard the held state on a refused transition. */
-            uint64_t minimum = (uint64_t)app->machine.tb_hz * BUTTON_HOLD_MS / 1000u;
             app->button_down[which] = true;
             app->button_release_pending[which] = true;
-            app->button_down_ticks[which] = app->machine.timer.ticks > minimum
-                ? app->machine.timer.ticks - minimum : 0u;
+            app->button_force_release[which] = true;
+            app->button_down_ticks[which] =
+                app->machine.timer.ticks > BUTTON_HOLD_TICKS
+                    ? app->machine.timer.ticks - BUTTON_HOLD_TICKS : 0u;
         }
     }
     app->ringer_state = s5l_buttons_held(&app->machine.buttons, S5L_BUTTON_RINGERAB);
 }
-
 static bool load_default_snapshot(app_t *app) {
     snapshot_status_t ss;
     if (!file_exists(app->home_snapshot)) {
@@ -465,70 +496,143 @@ static int self_test(const char *resources) {
     return 0;
 }
 
-static void release_touch(app_t *app) {
-    if (!app->mouse_down && !app->touch_release_pending) return;
-    if (app->machine.timer.ticks - app->touch_down_ticks <
-        (uint64_t)app->machine.tb_hz * TOUCH_MIN_MS / 1000u) {
-        app->touch_release_pending = true;
-        return;
-    }
-    if (s5l8900_set_touch(&app->machine, NULL, 0u)) {
-        app->mouse_down = false;
-        app->touch_release_pending = false;
-    } else {
-        app->touch_release_pending = true;
-    }
+static unsigned touch_contact_mask(const touch_state_t *state) {
+    unsigned mask = 0u;
+    for (unsigned i = 0; i < state->count; i++)
+        mask |= 1u << state->contacts[i].id;
+    return mask;
 }
 
-static void update_input_releases(app_t *app) {
-    if (app->touch_release_pending) release_touch(app);
-    for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
-        if (!app->button_release_pending[which]) continue;
-        if (app->machine.timer.ticks - app->button_down_ticks[which] <
-            (uint64_t)app->machine.tb_hz * BUTTON_HOLD_MS / 1000u) continue;
-        if (s5l8900_set_button(&app->machine, which, false)) {
-            app->button_down[which] = false;
-            app->button_release_pending[which] = false;
-        }
-    }
-}
-
-static bool press_button(app_t *app, unsigned which) {
-    if (which >= S5L_BUTTON_COUNT || app->button_down[which]) return false;
-    if (s5l8900_set_button(&app->machine, which, true)) {
-        app->button_down[which] = true;
-        app->button_release_pending[which] = true;
-        app->button_down_ticks[which] = app->machine.timer.ticks;
+static bool release_button_now(app_t *app, unsigned which) {
+    if (s5l8900_set_button(&app->machine, which, false)) {
+        app->button_down[which] = false;
+        app->button_release_pending[which] = false;
+        app->button_force_release[which] = false;
         return true;
     }
-    snprintf(app->status, sizeof app->status, "iPhone button %u is busy; try again.", which);
+    app->button_release_pending[which] = true;
     return false;
 }
 
-static void release_all_inputs(app_t *app) {
-    if (app->mouse_down || app->touch_release_pending) {
-        app->touch_down_ticks = 0u;
-        (void)s5l8900_set_touch(&app->machine, NULL, 0u);
-        app->mouse_down = false;
-        app->touch_release_pending = false;
-    }
-    for (unsigned which = 0; which < S5L_BUTTON_COUNT; which++) {
-        if (which == S5L_BUTTON_RINGERAB) continue;
-        if (app->button_down[which] || s5l_buttons_held(&app->machine.buttons, which)) {
-            uint64_t minimum = (uint64_t)app->machine.tb_hz * BUTTON_HOLD_MS / 1000u;
-            app->button_down[which] = true;
-            app->button_release_pending[which] = true;
-            app->button_down_ticks[which] = app->machine.timer.ticks > minimum
-                ? app->machine.timer.ticks - minimum : 0u;
-        } else {
-            app->button_down[which] = false;
-            app->button_release_pending[which] = false;
+static void update_input_releases(app_t *app) {
+    while (app->touch_queue_count) {
+        const touch_state_t *next = &app->touch_queue[app->touch_queue_head];
+        unsigned old_mask = touch_contact_mask(&app->applied_touch);
+        unsigned new_mask = touch_contact_mask(next);
+        for (unsigned id = 1u; id <= MTZ2_CONTACT_MAX; id++) {
+            if ((old_mask & ~new_mask & (1u << id)) &&
+                app->machine.timer.ticks - app->contact_down_ticks[id] <
+                    TOUCH_HOLD_TICKS) goto buttons;
+            if (app->machine.mtz1.firmware &&
+                (old_mask & ~new_mask & (1u << id))) {
+                for (unsigned i = 0u; i < app->machine.mtz1.last_n; i++)
+                    if (app->machine.mtz1.last_contacts[i].id == id &&
+                        app->machine.mtz1.last_contacts[i].phase == MTZ2_PHASE_MAKE_TOUCH)
+                        goto buttons;
+            }
         }
+        if (!s5l8900_set_touch(&app->machine, next->contacts, next->count))
+            break;
+        for (unsigned id = 1u; id <= MTZ2_CONTACT_MAX; id++)
+            if (new_mask & ~old_mask & (1u << id))
+                app->contact_down_ticks[id] = app->machine.timer.ticks;
+        app->applied_touch = *next;
+        app->touch_queue_head = (app->touch_queue_head + 1u) % TOUCH_QUEUE_CAPACITY;
+        app->touch_queue_count--;
+    }
+buttons:
+    for (unsigned which = 0u; which < S5L_BUTTON_COUNT; which++) {
+        if (app->button_release_pending[which] &&
+            (app->button_force_release[which] ||
+             app->machine.timer.ticks - app->button_down_ticks[which] >=
+                 BUTTON_HOLD_TICKS))
+            (void)release_button_now(app, which);
     }
 }
 
+static bool enqueue_touch(app_t *app, const touch_state_t *next) {
+    touch_state_t state = *next;
+    state.motion = touch_contact_mask(next) == touch_contact_mask(&app->requested_touch);
+    if (app->touch_queue_count && state.motion) {
+        unsigned tail = (app->touch_queue_head + app->touch_queue_count - 1u) %
+                        TOUCH_QUEUE_CAPACITY;
+        if (app->touch_queue[tail].motion &&
+            touch_contact_mask(&app->touch_queue[tail]) == touch_contact_mask(next)) {
+            app->touch_queue[tail] = state;
+            app->requested_touch = state;
+            return true;
+        }
+    }
+    if (app->touch_queue_count == TOUCH_QUEUE_CAPACITY) {
+        snprintf(app->status, sizeof app->status,
+                 "Touch queue full. Lift your finger and retry.");
+        return false;
+    }
+    unsigned tail = (app->touch_queue_head + app->touch_queue_count) %
+                    TOUCH_QUEUE_CAPACITY;
+    app->touch_queue[tail] = state;
+    app->touch_queue_count++;
+    app->requested_touch = state;
+    update_input_releases(app);
+    return true;
+}
+
+static bool press_button(app_t *app, unsigned which) {
+    if (which >= S5L_BUTTON_COUNT) return false;
+    if (which == S5L_BUTTON_RINGERAB) {
+        bool desired = !app->ringer_state;
+        if (!s5l8900_set_button(&app->machine, which, desired)) {
+            snprintf(app->status, sizeof app->status, "Ringer switch is busy.");
+            return false;
+        }
+        app->ringer_state = desired;
+        return true;
+    }
+    if (app->button_down[which]) return true;
+    if (app->button_release_pending[which]) {
+        (void)release_button_now(app, which);
+        if (app->button_release_pending[which]) return false;
+    }
+    if (!s5l8900_set_button(&app->machine, which, true)) {
+        snprintf(app->status, sizeof app->status,
+                 "iPhone button %u is busy; try again.", which);
+        return false;
+    }
+    app->button_down[which] = true;
+    app->button_release_pending[which] = false;
+    app->button_force_release[which] = false;
+    app->button_down_ticks[which] = app->machine.timer.ticks;
+    return true;
+}
+
+static void schedule_button_release(app_t *app, unsigned which, bool force) {
+    if (which >= S5L_BUTTON_COUNT || which == S5L_BUTTON_RINGERAB) return;
+    if (!app->button_down[which] &&
+        !s5l_buttons_held(&app->machine.buttons, which)) return;
+    app->button_release_pending[which] = true;
+    app->button_force_release[which] = force;
+    update_input_releases(app);
+}
+
+static void release_all_inputs(app_t *app) {
+    touch_state_t empty = {0};
+    app->mouse_down = false;
+    (void)enqueue_touch(app, &empty);
+    for (unsigned which = 0u; which < S5L_BUTTON_COUNT; which++) {
+        if (which == S5L_BUTTON_RINGERAB) continue;
+        if (app->button_down[which] ||
+            s5l_buttons_held(&app->machine.buttons, which)) {
+            app->button_down[which] = true;
+            app->button_release_pending[which] = true;
+            app->button_force_release[which] = true;
+        }
+    }
+    update_input_releases(app);
+}
+
 static void button_tap(app_t *app, unsigned which) {
-    press_button(app, which);
+    if (press_button(app, which))
+        schedule_button_release(app, which, false);
 }
 
 static void make_screenshot(app_t *app) {
