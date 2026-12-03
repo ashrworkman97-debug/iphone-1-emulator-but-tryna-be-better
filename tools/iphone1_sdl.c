@@ -802,18 +802,14 @@ static void set_touch_from_window(app_t *app, int window_x, int window_y, bool d
     if (!down && !app->mouse_down) return;
     if (down && !ui_inside(screen, x, y)) return;
 
-    if (x < screen.x) x = screen.x;
-    if (x >= screen.x + screen.w) x = screen.x + screen.w - 1;
-    if (y < screen.y) y = screen.y;
-    if (y >= screen.y + screen.h) y = screen.y + screen.h - 1;
+    uint16_t guest_x = 0u, guest_y = 0u;
+    if (!map_guest_screen_point(x, y, !down, &guest_x, &guest_y)) return;
 
     touch_state_t next = {0};
     if (down) {
         next.count = 1u;
         next.contacts[0] = (s5l_mt_contact_t){
-            1u, MTZ2_PHASE_TOUCHING,
-            (uint16_t)(x - screen.x), (uint16_t)(y - screen.y),
-            255u, 8u, 8u
+            1u, MTZ2_PHASE_TOUCHING, guest_x, guest_y, 255u, 8u, 8u
         };
         app->mouse_down = true;
     } else {
@@ -1080,9 +1076,13 @@ static void draw_phone(app_t *app) {
     ui_round_fill(r, bezel, 4, (SDL_Color){0,0,0,255});
     ui_outline(r, bezel, (SDL_Color){34,39,44,255});
 
-    if (scanout(app))
+    bool display_lit = scanout(app);
+    if (display_lit)
         (void)SDL_UpdateTexture(app->screen, NULL, app->rgb, PHONE_WIDTH * 3u);
-    if (app->screen) (void)SDL_RenderCopy(r, app->screen, NULL, &screen);
+    if (display_lit && app->screen)
+        (void)SDL_RenderCopy(r, app->screen, NULL, &screen);
+    else
+        ui_fill(r, screen, (SDL_Color){0,0,0,255});
 
     ui_round_fill(r, (SDL_Rect){UI_PHONE_X + 147, UI_PHONE_Y + 52, 86, 10},
                   5, (SDL_Color){3,4,5,255});
