@@ -59,6 +59,8 @@ function setup(options={}) {
       if(name==='emu_snapshot_advance')return 1;
       if(name==='emu_snapshot_data')return 64;
       if(name==='emu_snapshot_size')return 16;
+      if(name==='emu_save_nand_image')return 256;
+      if(name==='emu_nand_image_size')return 32;
       return 0;
     };}
   };
@@ -163,7 +165,7 @@ for (const paused of [false,true]) test(`actual ${paused?'paused':'running'} cap
   assert.equal(clockCalls().length,clocksBeforeCapture,'ordinary capture must not discard elapsed foreground time by reanchoring');
   assert.deepEqual([...x.active.keys()],table);
   assert(!captureEvents.some(e=>e[0]==='reset'||e[0]==='remove'));
-  assert(w.replies.some(m=>m.type==='reply'&&m.id===9&&m.buffer?.byteLength===16));
+  assert(w.replies.some(m=>m.type==='reply'&&m.id===9&&m.buffer?.byteLength===16&&m.nandBuffer?.byteLength===32));
   await w.message({type:'pause',id:10,value:!paused});
   assert.equal(clockCalls().length,clocksBeforeCapture+1);
   assert.equal(clockCalls().at(-1)[2],paused?1:0);
