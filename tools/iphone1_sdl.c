@@ -368,6 +368,8 @@ static bool wait_for_button_ready(app_t *app, unsigned which) {
     return false;
 }
 
+static int ui_phone_button(int x, int y);
+
 static bool map_guest_screen_point(int x, int y, bool clamp,
                                       uint16_t *guest_x, uint16_t *guest_y) {
     SDL_Rect screen = UI_SCREEN_RECT;
@@ -448,7 +450,11 @@ static int self_test(const char *resources) {
     printf("PASS genuine guest framebuffer scanout is active (%zu non-black pixels)\n", colored);
 
     uint16_t guest_x = 0u, guest_y = 0u;
-    if (!map_guest_screen_point(UI_SCREEN_RECT.x,UI_SCREEN_RECT.y,false,&guest_x,&guest_y) ||
+    if (ui_phone_button(UI_PHONE_X + 190,UI_PHONE_Y + 650) != S5L_BUTTON_MENU ||
+        ui_phone_button(UI_PHONE_X + 340,UI_PHONE_Y) != S5L_BUTTON_HOLD ||
+        ui_phone_button(UI_PHONE_X,UI_PHONE_Y + 155) != S5L_BUTTON_VOLUP ||
+        ui_phone_button(UI_PHONE_X,UI_PHONE_Y + 205) != S5L_BUTTON_VOLDOWN ||
+        !map_guest_screen_point(UI_SCREEN_RECT.x,UI_SCREEN_RECT.y,false,&guest_x,&guest_y) ||
         guest_x != 0u || guest_y != 0u ||
         !map_guest_screen_point(UI_SCREEN_RECT.x+319,UI_SCREEN_RECT.y+479,false,&guest_x,&guest_y) ||
         guest_x != 319u || guest_y != 479u ||
@@ -800,7 +806,7 @@ static void set_touch_from_window(app_t *app, int window_x, int window_y, bool d
     SDL_Rect screen = UI_SCREEN_RECT;
     if (!ui_point(app->renderer, window_x, window_y, &x, &y)) return;
     if (!down && !app->mouse_down) return;
-    if (down && !ui_inside(screen, x, y)) return;
+    if (down && !app->mouse_down && !ui_inside(screen, x, y)) return;
 
     uint16_t guest_x = 0u, guest_y = 0u;
     if (!map_guest_screen_point(x, y, !down, &guest_x, &guest_y)) return;
