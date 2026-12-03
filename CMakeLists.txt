@@ -54,6 +54,10 @@ if(NOT IPHONE1_WEB AND IPHONE1_SDL)
     endif()
 endif()
 
+if(APPLE AND IPHONE1_SDL_TARGET)
+    enable_language(OBJC)
+endif()
+
 enable_testing()
 add_subdirectory(core)
 if(IPHONE1_WEB)
