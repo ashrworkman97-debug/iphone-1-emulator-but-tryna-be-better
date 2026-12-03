@@ -10,9 +10,7 @@ permissions:
 
 jobs:
   native:
-    name: Native C build and tests
-    # Build on the older glibc baseline for compatibility with Debian 12/13
-    # and other older Linux distributions.
+    name: Native C build and tests (Linux)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -30,26 +28,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  macos:
-    name: macOS Catalina-compatible Intel build
+  macos-app:
+    name: macOS graphical app (Catalina, Intel)
     runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.15'
     steps:
       - uses: actions/checkout@v4
-      - name: Configure Intel macOS build (Catalina minimum)
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
-      - name: Compile native macOS emulator and tests
-        run: cmake --build build --parallel 3
-      - name: Run native test suite
-        run: ctest --test-dir build --output-on-failure
-      - name: Upload native macOS emulator
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install JavaScript build dependencies
+        run: npm ci
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.16'
+      - name: Build the iPhone OS WebAssembly engine
+        run: |
+          emcmake cmake -S . -B web/build -DIPHONE1_WEB=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build web/build --parallel 3
+          node web/smoke.mjs
+      - name: Assemble native macOS application bundle
+        run: |
+          APP="dist/iPhone OS 1.0.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/WebRoot"
+          cp macos/IPhoneOS1.swift /tmp/IPhoneOS1.swift
+          swiftc -O -target x86_64-apple-macosx10.15 \
+            -framework Cocoa -framework WebKit -framework Network \
+            /tmp/IPhoneOS1.swift -o "$APP/Contents/MacOS/IPhoneOS1"
+          ditto web "$APP/Contents/Resources/WebRoot"
+          rm -rf "$APP/Contents/Resources/WebRoot/build"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>IPhoneOS1</string>
+            <key>CFBundleIdentifier</key><string>mobile.2007.iphoneos1</string>
+            <key>CFBundleName</key><string>iPhone OS 1.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSMinimumSystemVersion</key><string>10.15</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+          </dict></plist>
+          PLIST
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/iphone-os1-macos-catalina-intel.zip
+      - name: Upload graphical macOS app
         uses: actions/upload-artifact@v4
         with:
-          name: iphone1-native-macos-catalina-x86_64
-          path: build/tools/iphone1
+          name: iphone-os1-macos-catalina-intel-app
+          path: dist/iphone-os1-macos-catalina-intel.zip
           if-no-files-found: error
           retention-days: 14
+
   web:
     name: WebAssembly browser build
     runs-on: ubuntu-latest
