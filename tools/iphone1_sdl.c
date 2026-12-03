@@ -350,6 +350,8 @@ static bool write_ppm(const char *path, const uint8_t *rgb) {
 
 static void update_input_releases(app_t *app);
 static bool press_button(app_t *app, unsigned which);
+static bool enqueue_touch(app_t *app, const touch_state_t *next);
+static void schedule_button_release(app_t *app, unsigned which, bool force);
 
 static bool wait_for_button_ready(app_t *app, unsigned which) {
     unsigned line = s5l_button_line(which);
@@ -370,7 +372,8 @@ static bool map_guest_screen_point(int x, int y, bool clamp,
                                       uint16_t *guest_x, uint16_t *guest_y) {
     SDL_Rect screen = UI_SCREEN_RECT;
     if (!guest_x || !guest_y) return false;
-    if (!clamp && !ui_inside(screen,x,y)) return false;
+    if (!clamp && (x < screen.x || y < screen.y ||
+                   x >= screen.x + screen.w || y >= screen.y + screen.h)) return false;
     if (x < screen.x) x = screen.x;
     if (x >= screen.x + screen.w) x = screen.x + screen.w - 1;
     if (y < screen.y) y = screen.y;
