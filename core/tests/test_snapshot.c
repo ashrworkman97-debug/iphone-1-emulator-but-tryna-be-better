@@ -867,9 +867,10 @@ static void test_legacy_clock_stub_snapshot_migrates(void) {
 
     wr32le(legacy + 16u, 48u);
     refresh_snapshot_hash(legacy, legacy_len);
-    CHECK(snapshot_load_mem(&restored, legacy, legacy_len) == SNAP_OK,
+    snapshot_status_t load_status = snapshot_load_mem(&restored, legacy, legacy_len);
+    CHECK(load_status == SNAP_OK,
           "v48 clock-stub snapshot migration: %s",
-          snapshot_strerror(snapshot_load_mem(&restored, legacy, legacy_len)));
+          snapshot_strerror(load_status));
     CHECK(restored.stubs[0].regs[0] == 0x11223344u &&
           restored.stubs[0].reads == 11u &&
           restored.stubs[0].writes == 12u &&
