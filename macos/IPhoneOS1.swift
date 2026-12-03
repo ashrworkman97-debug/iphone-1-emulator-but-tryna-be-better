@@ -4,7 +4,7 @@ import WebKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
-    private var server: LocalHTTPServer
+    private var server: LocalHTTPServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let configuration = WKWebViewConfiguration()

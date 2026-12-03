@@ -106,7 +106,7 @@ private final class StartupProbe: NSObject, NSApplicationDelegate, WKNavigationD
             .flatMap { stringList(manifest[$0]) }
         guard references.count == 6,
               references.allSatisfy({ $0.hasPrefix("/firmware/") }),
-              !String(data: data, encoding: .utf8)!.contains("iphone.files.garden") else {
+              !(String(data: data, encoding: .utf8) ?? "").contains("iphone.files.garden") else {
             throw ProbeError.manifestStillUsesRemoteFirmware
         }
 
@@ -225,9 +225,6 @@ private final class StartupProbe: NSObject, NSApplicationDelegate, WKNavigationD
         guard phase == 2, webView != nil else {
             finish(1, "Could not recreate the WebView for the storage test")
             return
-        }
-        if let current = webView, current.url == nil {
-            current.load(URLRequest(url: origin))
         }
     }
 
