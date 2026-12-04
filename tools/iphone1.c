@@ -248,6 +248,7 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
          "  --load-only       restore --load without booting kernel/devicetree\n"
+         "  --ignore-spin     do not stop on repeated guest PCs; --steps still limits execution\n"
          "  --ram-mb N        RAM size for --load-only (use 256 for OS1 snapshot)\n"
          "  --load FILE       restore a full-machine snapshot\n"
          "  --mmio-watch ADDR log every access to the 4 KiB page containing ADDR\n"
@@ -305,7 +306,7 @@ static bool input_touch(s5l8900_t *m, const input_event_t *event) {
 
 int main(int argc,char **argv) {
     const char *board_name=NULL,*kp=NULL,*dp=NULL,*rp=NULL,*cmd=NULL,*serial=NULL,*shot=NULL;
-    bool load_only=false;
+    bool load_only=false, ignore_spin=false;
     uint64_t steps=200000000ull; unsigned ram_mb=0,vd=0,cpi=1; bool fb=true,debug=false,trace=false;
     uint32_t break_pc=0; uint64_t trace_from=UINT64_MAX; unsigned trace_last=256;
     uint32_t dump[8]; unsigned dump_n=0;
@@ -337,6 +338,7 @@ int main(int argc,char **argv) {
         }
         else if (!strcmp(argv[i],"--load")&&i+1<argc) load_path=argv[++i];
         else if (!strcmp(argv[i],"--load-only")) load_only=true;
+        else if (!strcmp(argv[i],"--ignore-spin")) ignore_spin=true;
         else if (!strcmp(argv[i],"--nand")&&i+1<argc) nand_path=argv[++i];
         else if (!strcmp(argv[i],"--audio-wav")&&i+1<argc) audio_wav=argv[++i];
         else if (!strcmp(argv[i],"--at")&&i+2<argc) {
@@ -603,7 +605,7 @@ int main(int argc,char **argv) {
         uint32_t win=m.cpu.r[15]&~63u;
         if (win==last_window) same++; else same=0; last_window=win;
         if (st!=ARM_OK) { reason=status_name(st); break; }
-        if (same>=20 && slice>1) { reason="spin"; break; }
+        if (!ignore_spin && same>=20 && slice>1) { reason="spin"; break; }
         if (!n) break;
     }
     printf("\nreason=%s instructions=%llu pc=0x%08x cpsr=0x%08x\n",reason,
