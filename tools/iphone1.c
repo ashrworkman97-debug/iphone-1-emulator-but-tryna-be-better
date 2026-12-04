@@ -79,6 +79,8 @@ static uint32_t g_watch[S5L_PRE_STEP_TARGET_MAX]; static unsigned g_watch_n;
 #define PC_LOG_MAX 8u
 static uint32_t g_pc_log[PC_LOG_MAX]; static unsigned g_pc_log_n;
 static uint32_t g_pc_dump[PC_LOG_MAX]; static unsigned g_pc_dump_n;
+typedef struct { uint32_t pc, va, value; } pc_poke_t;
+static pc_poke_t g_pc_pokes[PC_LOG_MAX]; static unsigned g_pc_poke_n;
 static uint32_t g_break_pc; static const s5l8900_t *g_watch_m;
 static uint32_t g_exec_pc, g_swi_pc; static FILE *g_swi_log;
 static int g_break_swi; static bool g_break_swi_set; static uint32_t g_break_swi_ttbr0;
@@ -91,6 +93,14 @@ static bool read_va32(s5l8900_t *m, uint32_t va, uint32_t *out) {
 static void print_va_str(FILE *o, s5l8900_t *m, uint32_t va) {
     for (unsigned i=0;i<256;i+=4) { uint32_t w; if (!read_va32(m,va+i,&w)) { fputc('?',o); return; }
         for (unsigned b=0;b<4;b++) { char c=(char)(w>>(8*b)); if (!c) return; fputc(c,o); } }
+}
+static bool write_va32(s5l8900_t *m, uint32_t va, uint32_t value) {
+    uint32_t pa;
+    if (!m || arm_mmu_translate(&m->cpu, va, ARM_ACCESS_WRITE, true, &pa) != 0 ||
+        pa < m->ram_base || (uint64_t)pa - m->ram_base + 4u > m->ram_size)
+        return false;
+    memcpy(m->ram + (pa - m->ram_base), &value, sizeof value);
+    return true;
 }
 static bool print_va_bytes(s5l8900_t *m, uint32_t va, unsigned len,
                            const char *name) {
@@ -125,6 +135,17 @@ static void print_pc_log(s5l8900_t *m, uint32_t pc) {
 }
 static bool watch_hook(void *ctx) {
     (void)ctx; s5l8900_t *m=(s5l8900_t*)g_watch_m; uint32_t pc=m->cpu.r[15]&~1u;
+    for (unsigned i = 0u; i < g_pc_poke_n; i++) {
+        if (g_pc_pokes[i].pc != pc) continue;
+        if (!write_va32(m, g_pc_pokes[i].va, g_pc_pokes[i].value)) {
+            fprintf(stderr, "PCPOKE failed pc=%08x va=%08x\\n",
+                    pc, g_pc_pokes[i].va);
+            g_break_hit = true;
+            return false;
+        }
+        fprintf(stderr, "PCPOKE pc=%08x va=%08x value=%08x\\n",
+                pc, g_pc_pokes[i].va, g_pc_pokes[i].value);
+    }
     print_pc_log(m, pc);
     if (g_break_pc && pc==g_break_pc) { g_break_hit=true; return false; }
     if (g_exec_pc && pc==g_exec_pc) {
@@ -380,6 +401,12 @@ int main(int argc,char **argv) {
             g_watch[g_watch_n++]=g_exec_pc=(uint32_t)strtoul(argv[++i],NULL,0)&~1u;
         else if (!strcmp(argv[i],"--pc-log-dump")&&i+1<argc&&g_pc_dump_n<PC_LOG_MAX)
             g_pc_dump[g_pc_dump_n++]=(uint32_t)strtoul(argv[++i],NULL,0);
+        else if (!strcmp(argv[i],"--pc-poke")&&i+3<argc&&g_pc_poke_n<PC_LOG_MAX) {
+            pc_poke_t *p = &g_pc_pokes[g_pc_poke_n++];
+            p->pc = (uint32_t)strtoul(argv[++i],NULL,0) & ~1u;
+            p->va = (uint32_t)strtoul(argv[++i],NULL,0);
+            p->value = (uint32_t)strtoul(argv[++i],NULL,0);
+        }
         else if (!strcmp(argv[i],"--pc-log")&&i+1<argc) {
             if (g_pc_log_n >= PC_LOG_MAX ||
                 g_watch_n >= S5L_PRE_STEP_TARGET_MAX - 1u) {
