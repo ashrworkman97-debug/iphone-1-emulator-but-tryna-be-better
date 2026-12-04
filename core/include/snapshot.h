@@ -201,7 +201,8 @@
 /* v47 saves the MT9D112's power, standby, reset and MCLK pin state. */
 /* v48 saves the sensor's S5L8900 power-domain 3 state. */
 /* v49 appends the S5L8900 clock1 register bank and gate state. */
-#define SNAPSHOT_VERSION   49u
+/* v50 appends the recovered S5L8900 CAMIN register bank and diagnostics. */
+#define SNAPSHOT_VERSION   50u
 
 typedef enum {
     SNAP_OK = 0,
