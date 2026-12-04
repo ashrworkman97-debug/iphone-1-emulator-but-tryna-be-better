@@ -82,6 +82,8 @@ static uint32_t g_pc_dump[PC_LOG_MAX]; static unsigned g_pc_dump_n;
 static bool g_pc_log_r2;
 typedef struct { uint32_t pc, va, value; } pc_poke_t;
 static pc_poke_t g_pc_pokes[PC_LOG_MAX]; static unsigned g_pc_poke_n;
+typedef struct { uint32_t pc, reg, value; } pc_reg_set_t;
+static pc_reg_set_t g_pc_reg_sets[PC_LOG_MAX]; static unsigned g_pc_reg_set_n;
 static uint32_t g_break_pc; static const s5l8900_t *g_watch_m;
 static uint32_t g_exec_pc, g_swi_pc; static FILE *g_swi_log;
 static int g_break_swi; static bool g_break_swi_set; static uint32_t g_break_swi_ttbr0;
@@ -138,6 +140,12 @@ static void print_pc_log(s5l8900_t *m, uint32_t pc) {
 }
 static bool watch_hook(void *ctx) {
     (void)ctx; s5l8900_t *m=(s5l8900_t*)g_watch_m; uint32_t pc=m->cpu.r[15]&~1u;
+    for (unsigned i = 0u; i < g_pc_reg_set_n; i++) {
+        if (g_pc_reg_sets[i].pc != pc) continue;
+        m->cpu.r[g_pc_reg_sets[i].reg] = g_pc_reg_sets[i].value;
+        fprintf(stderr, "PCREG pc=%08x r%u=%08x\\n",
+                pc, g_pc_reg_sets[i].reg, g_pc_reg_sets[i].value);
+    }
     for (unsigned i = 0u; i < g_pc_poke_n; i++) {
         if (g_pc_pokes[i].pc != pc) continue;
         if (!write_va32(m, g_pc_pokes[i].va, g_pc_pokes[i].value)) {
@@ -249,6 +257,7 @@ static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
          "  --load-only       restore --load without booting kernel/devicetree\n"
          "  --ignore-spin     do not stop on repeated guest PCs; --steps still limits execution\n"
+         "  --pc-set-reg PC N VALUE set guest CPU rN at a watched PC (diagnostic only)\n"
          "  --ram-mb N        RAM size for --load-only (use 256 for OS1 snapshot)\n"
          "  --load FILE       restore a full-machine snapshot\n"
          "  --mmio-watch ADDR log every access to the 4 KiB page containing ADDR\n"
@@ -413,6 +422,13 @@ int main(int argc,char **argv) {
             p->pc = (uint32_t)strtoul(argv[++i],NULL,0) & ~1u;
             p->va = (uint32_t)strtoul(argv[++i],NULL,0);
             p->value = (uint32_t)strtoul(argv[++i],NULL,0);
+        }
+        else if (!strcmp(argv[i],"--pc-set-reg")&&i+3<argc&&g_pc_reg_set_n<PC_LOG_MAX) {
+            pc_reg_set_t *p = &g_pc_reg_sets[g_pc_reg_set_n++];
+            p->pc = (uint32_t)strtoul(argv[++i],NULL,0) & ~1u;
+            p->reg = (uint32_t)strtoul(argv[++i],NULL,0);
+            p->value = (uint32_t)strtoul(argv[++i],NULL,0);
+            if (p->reg > 15u) { fprintf(stderr,"invalid CPU register index\\n"); return 2; }
         }
         else if (!strcmp(argv[i],"--pc-log")&&i+1<argc) {
             if (g_pc_log_n >= PC_LOG_MAX ||
