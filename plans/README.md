@@ -32,6 +32,18 @@ The key split is: shared S5L8900 SoC code in `core/src/soc/`, and per-board wiri
 
 ## Status
 
+**CAMIN register-window foundation (2026-12-03):** the camera branch adds an
+S5L8900 CAMIN MMIO register bank at `0x39700000`, based on the original
+iPhone OS 1.0 `AppleH1CamIn` driver's mapped resource and accesses through
+`+0x15c`. Unknown register accesses are tracked; snapshot v50 stores the
+register bank and v49 saves remain supported. The native suite passed 47 tests,
+and the WebAssembly build, smoke test, unit suite, and JIT replay passed in the
+current CI run. Browser/offline acceptance was still running when this entry
+was written. This is not a working capture engine: status/IRQ semantics, CIF
+pixel processing, guest DMA, and Camera Roll writes remain open. See
+[camera plan](camera.md).
+
+
 **Opt-in Cloudflare runtime packaging (2026-11-14):** added a separate split-build tool without changing the default `web/` bundle. Versioned browser/runtime assets can be hosted on files.garden while same-origin worker entries preserve saves. 124 existing unit tests, 3 packaging tests and the WASM smoke pass. Aside browser startup, 510-region JIT, autosave and cached restore with both local servers stopped were verified. Standalone Chrome launch is sandbox-blocked; actual Cloudflare deployment and full offline/update acceptance are not yet verified. See [build and rollout notes](../docs/cloudflare-assets.md).
 
 **README refresh (2026-10-13):** rewrote the project guide with the ASD-STE100 writing skill. The guide separates default offline workflows from isolated service experiments, lists unresolved hardware and product issues, and links dated performance evidence. Build, control, save, firmware, and test instructions now follow the current main-branch code.

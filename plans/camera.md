@@ -1,5 +1,24 @@
 # Browser camera input
 
+## 2026-12-03 — first CAMIN MMIO integration
+
+The original 1A543a kernel contains the genuine `AppleH1CamIn` driver, and the
+M68 device tree exposes `camin,s5l8900x` at `0x39700000` with interrupt 15
+and power gate 3. The original driver maps resource index 0 and touches the
+register range through `+0x15c`.
+
+`core/src/soc/camin.c` now retains that driver-accessed range as a word
+register bank and routes the `0x39700000` aperture through the SoC bus.
+Unknown offsets are counted and recorded instead of silently returning a
+generic zero. Snapshot v50 saves this bank; v49 saves remain readable.
+
+This is only the MMIO/register foundation. It does **not** yet implement
+Preview/Codec status semantics, capture-completion interrupts, CIF pixel
+processing, guest-buffer DMA, or Camera Roll writes. No undocumented status
+bits or synthetic completion events are fabricated. The original Camera app
+does not yet receive live webcam frames.
+
+
 ## Host capture source
 
 `web/camera.js` owns browser camera permission and capture. It requests access only
@@ -35,7 +54,7 @@ The clock1 register model currently assumes its gate words reset to all ones
 been recovered. This assumption is explicit in `core/src/soc/clock.c`.
 
 Sensor state, pin state, power-domain state, and clock1 registers are included
-in snapshot v49. Legacy v39, v45, v46, v47, and v48 saves remain readable; for
+in snapshot v50. Legacy v39, v45, v46, v47, v48, and v49 saves remain readable; for
 older formats the newly introduced hardware state is reset or re-derived from
 the saved power state. I²C callback pointers remain destination-machine wiring.
 
@@ -58,10 +77,11 @@ The iPhone device tree identifies `camin@1700000`, compatible
 The board schematic confirms that the MT9D112 data and clock/sync signals reach
 the S5L8900 CAMIN pins.
 
-The remaining implementation is the AppleH1CamIn/S5L8900 CIF receiver, its
-guest-visible register map and DMA/frame-completion behavior, and the original
-camera driver's exact setup/stream sequence. The 1A543a CIF MMIO register and
-interrupt/DMA sequence have not been verified. Early iPhone reverse-engineering notes explicitly listed reversing
+The remaining implementation is the AppleH1CamIn/S5L8900 CIF receiver semantics:
+Preview and Codec status, interrupt mask/acknowledge behavior, frame-completion
+ordering, the two buffer sets, and guest-visible DMA. The current model is only a
+register bank for offsets through +0x15c; it does not claim that those operations
+are understood or running. Early iPhone reverse-engineering notes explicitly listed reversing
 [AppleH1CameraInterface](https://github.com/planetbeing/iphonelinux/blob/4f5978c271d9bf913c94870380e305992f23bfb8/WISHLIST)
 as unfinished work. This is why this branch does not infer register offsets
 from a different Samsung CIF generation.

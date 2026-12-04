@@ -17,7 +17,7 @@ a browser window, or a localhost web server.
 
 ## Current status
 
-Status checked against the code and retained test reports on October 13, 2026.
+Status checked against the code and retained test reports on December 3, 2026.
 The phone boots and supports several offline workflows.
 Many original apps still cannot complete their main tasks.
 
@@ -61,7 +61,7 @@ See the [service tools](tools/legacy_services/README.md) and
 3. **Audio and video:** original system sounds (such as the lock click) now play through the modeled I2S clock, FIFO, and DMA.
    iPod music and YouTube playback have not been verified yet, and sound stutters when the emulator runs slower than real time.
    Genuine video playback remains unfinished.
-4. **Photos and Camera:** the M68 board now models the Micron MT9D112 on I²C1 at 0x3c, including 16-bit register transactions, model ID, the documented GPIO power/reset sequence, SoC power domain 3, and the four clock gates listed by the camera node. Those register and clock states survive snapshot v49. The browser webcam source delivers 320 × 240 RGBA frames at 24 fps through the worker into the emulated MT9D112 sensor's latest-frame input. The model gates sensor output on its real power, clock, GPIO, and parallel-stream state. The S5L8900 CIF receiver, guest pixel/DMA path, and Camera Roll capture path are not connected yet. The unmodified Camera app remains unverified and does not receive webcam frames.
+4. **Photos and Camera:** the M68 board now models the Micron MT9D112 on I²C1 at 0x3c, including 16-bit register transactions, model ID, the documented GPIO power/reset sequence, SoC power domain 3, and the four clock gates listed by the camera node. Those register and clock states survive snapshot v50, and v49 saves remain readable. The browser webcam source delivers 320 × 240 RGBA frames at 24 fps through the worker into the emulated MT9D112 sensor's latest-frame input. The model gates sensor output on its real power, clock, GPIO, and parallel-stream state. The S5L8900 CAMIN MMIO window at 0x39700000 now retains the register range touched by the original driver, but its Preview/Codec status semantics, interrupts, pixel processing, and guest-buffer DMA remain unfinished. Camera Roll capture is not connected. The unmodified Camera app remains unverified and does not receive webcam frames.
    An isolated importer supplies images, but broader photo workflows still fail or lack tests.
 5. **Phone and Text:** complete simulated call and message workflows through the original apps.
    The baseband device is not ready.

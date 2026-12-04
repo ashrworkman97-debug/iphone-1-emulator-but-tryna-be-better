@@ -1,5 +1,20 @@
 # Browser iPhone execution log
 
+**2026-12-03 — first CAMIN register-window integration:** recovered the original
+1A543a `AppleH1CamIn` driver's CAMIN resource mapping and its register accesses
+through `+0x15c`; added a dedicated register-bank model at `0x39700000`,
+SoC bus routing, bounded unknown-offset diagnostics, and snapshot v50 with
+v49-save compatibility. Added focused register-routing and snapshot round-trip
+tests. The first CI pass exposed a fixed-window-count assertion and a legacy
+v48 fixture that needed to strip the appended v50 bank before stripping v49
+clock state. Both were corrected. On the current revision, all 47 native tests
+passed; JS unit tests, the WebAssembly build/smoke test, and JIT replay also
+passed. Chromium checkpoint/offline acceptance was still running at the time
+of this note. This milestone is only the MMIO foundation: it does not yet
+implement CIF status/IRQ semantics, pixel processing, guest-buffer DMA, or
+Camera Roll capture. See [camera plan](camera.md).
+
+
 > Historical recordings and publishing artifacts have been removed from Git history. The summaries below describe the original runs; remaining test reports and screenshots are retained. Historical hash receipts may predate this archival cleanup.
 
 **2026-09-06 — original guest consumes its first PCM buffer (083):** the actual app returns successfully from initialization, explicitly starts AMC, receives the original driver notification, reads every one of4,096 PCM bytes and returns ownership through a verified retired original store. All18 actual artifact negatives reject; root independently confirms the read coverage, IPC and exact instruction receipt. The same bounded engine still has a partial fifth input and two published buffers. [Milestone083](https://github.com/kelindi/iphone-1/releases/tag/traces-archive) (`docs/traces/amc-first-consumption/README.md` in the traces archive) and [complete evidence](https://github.com/kelindi/iphone-1/releases/tag/traces-archive) (`docs/traces/amc-first-consumption/README.md` in the traces archive). Continuous timing, I2S/codec output and audible playback remain open. The GPL decoder/model remain isolated; no production/snapshot/browser-audio integration.
