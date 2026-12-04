@@ -94,6 +94,8 @@ static const s5l_window_t DEVICE_WINDOWS[] = {
     { S5L8900_DMAC0_BASE, S5L8900_DEV_SIZE,   "dmac0" },
     { S5L8900_DMAC1_BASE, S5L8900_DEV_SIZE,   "dmac1" },
     { S5L8900_FMC_BASE,   S5L8900_DEV_SIZE,   "fmc"   },
+    /* Original iPhone camera input block, /arm-io/camin. */
+    { S5L8900_CAMIN_BASE, S5L8900_DEV_SIZE, "camin" },
 };
 #define NDEVICE_WINDOWS (sizeof DEVICE_WINDOWS / sizeof DEVICE_WINDOWS[0])
 
@@ -568,6 +570,8 @@ static uint32_t bus_read(void *ctx, uint32_t addr, unsigned bytes) {
         v = s5l_i2c_read(&m->i2c[1], addr - S5L8900_I2C1_BASE);
     } else if (mmio_word(addr, bytes, S5L8900_CLOCK_BASE, S5L8900_DEV_SIZE)) {
         v = s5l_clock_read(&m->clock, addr - S5L8900_CLOCK_BASE);
+    } else if (mmio_word(addr, bytes, S5L8900_CAMIN_BASE, S5L8900_DEV_SIZE)) {
+        v = s5l_camin_read(&m->camin, addr - S5L8900_CAMIN_BASE);
     } else if (mmio_data(addr, bytes, S5L8900_I2S0_BASE, S5L8900_DEV_SIZE)) {
         /* Word accesses only, as for the I2C controllers: the stock accessors
          * are a bare `ldr`/`str` of a 32-bit word at a byte offset. */
@@ -738,6 +742,11 @@ static void bus_write(void *ctx, uint32_t addr, uint32_t val, unsigned bytes) {
         if (m->camera_sensor)
             s5l_mt9d112_clock_gates(m->camera_sensor,
                 m->clock.regs[S5L8900_CLOCK_CL2_GATES >> 2]);
+        return;
+    }
+    if (mmio_word(addr, bytes, S5L8900_CAMIN_BASE, S5L8900_DEV_SIZE)) {
+        note_device(m, addr, val, true);
+        s5l_camin_write(&m->camin, addr - S5L8900_CAMIN_BASE, val);
         return;
     }
     if (mmio_data(addr, bytes, S5L8900_I2S0_BASE, S5L8900_DEV_SIZE)) {
@@ -1541,6 +1550,7 @@ bool s5l8900_init_soc(s5l8900_t *m, uint32_t ram_base, uint32_t ram_size) {
     for (unsigned i = 0; i < S5L8900_DMAC_COUNT; i++)
         s5l_pl080_reset(&m->dmac[i]);
     s5l_fmc_reset(&m->fmc);
+    s5l_camin_reset(&m->camin);
     /* Refresh in the guest's own time: the CLCD is ticked with timebase ticks,
      * so the period is expressed in them. */
     m->clcd.frame_ticks = m->tb_hz / S5L_CLCD_REFRESH_HZ;
