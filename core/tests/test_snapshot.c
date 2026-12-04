@@ -762,6 +762,9 @@ static void test_legacy_clock_stub_snapshot_migrates(void) {
     const size_t clock_state_bytes =
         S5L_CLOCK_WORDS * 4u + 4u * 8u +
         S5L_CLOCK_UNKNOWN * 4u + 4u;
+    const size_t camin_state_bytes =
+        S5L_CAMIN_REG_WORDS * 4u + 4u * 8u +
+        S5L_CAMIN_UNKNOWN_OFF * 4u + 4u;
     const size_t mach_tail_bytes =
         16u + S5L_UNMAPPED_LOG * 4u + 4u + 1u +
         S5L_DEVLOG * 9u + 4u + 4u + 4u + 8u + 4u;
@@ -812,21 +815,33 @@ static void test_legacy_clock_stub_snapshot_migrates(void) {
     memcpy(legacy, modern, modern_len);
     size_t legacy_len = modern_len;
 
-    /* v48 ends MACH immediately before the new clock1 device state. */
+    /* v48 ends MACH before both later additions: v49's clock1 state and
+     * v50's CAMIN register state. Strip CAMIN first, then clock1, preserving
+     * the exact older payload ordering for the migration test. */
     size_t mach = find_section(legacy, legacy_len, TAG_MACH_TEST);
     CHECK(mach != 0u, "find MACH section");
     if (!mach) goto legacy_cleanup;
     uint64_t mach_len = rd64le(legacy + mach + 8u);
-    if (mach_len < clock_state_bytes + mach_tail_bytes) {
-        CHECK(false, "MACH section is too short to contain the v49 clock state");
+    if (mach_len < clock_state_bytes + camin_state_bytes + mach_tail_bytes) {
+        CHECK(false, "MACH section is too short to contain v49/v50 device state");
         goto legacy_cleanup;
     }
+    size_t camin_at = mach + 16u + (size_t)mach_len -
+                      mach_tail_bytes - camin_state_bytes;
+    memmove(legacy + camin_at, legacy + camin_at + camin_state_bytes,
+            legacy_len - camin_at - camin_state_bytes);
+    legacy_len -= camin_state_bytes;
+    mach_len -= camin_state_bytes;
+    wr64le(legacy + mach + 8u, mach_len);
+    wr64le(legacy + 24u, rd64le(legacy + 24u) - camin_state_bytes);
+
     size_t clock_at = mach + 16u + (size_t)mach_len -
                       mach_tail_bytes - clock_state_bytes;
     memmove(legacy + clock_at, legacy + clock_at + clock_state_bytes,
             legacy_len - clock_at - clock_state_bytes);
     legacy_len -= clock_state_bytes;
-    wr64le(legacy + mach + 8u, mach_len - clock_state_bytes);
+    mach_len -= clock_state_bytes;
+    wr64le(legacy + mach + 8u, mach_len);
     wr64le(legacy + 24u, rd64le(legacy + 24u) - clock_state_bytes);
 
     /* Insert the retired clkrstgen metadata before the current miu/edgeic
