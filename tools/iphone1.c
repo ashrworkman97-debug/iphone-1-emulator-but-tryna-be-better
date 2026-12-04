@@ -220,6 +220,11 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
 
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
+         "  --load-only       restore --load without booting kernel/devicetree\n"
+         "  --ram-mb N        RAM size for --load-only (use 256 for OS1 snapshot)\n"
+         "  --load FILE       restore a full-machine snapshot\n"
+         "  --mmio-watch ADDR log every access to the 4 KiB page containing ADDR\n"
+         "  --at STEP tap X Y inject a guest touchscreen tap at instruction STEP\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
          "  --nand FILE       load/save sparse physical NAND media\n"
          "  --dump-ram FILE  write the guest RAM image when the run ends");
