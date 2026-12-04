@@ -1,5 +1,6 @@
 #include "bringup_os1.h"
 #include "bringup.h"
+#include "dt_patch.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -29,7 +30,7 @@ static size_t prop(uint8_t *b, size_t at, const char *name, const void *v, size_
 static size_t make_dt(uint8_t *b) {
     uint8_t comp[]="M68AP\0"; uint8_t f[4]; size_t o=0;
     memset(b,0,4096);
-    p32(b, 3); p32(b+4, 4); o=8;
+    p32(b, 3); p32(b+4, 5); o=8;
     o=prop(b,o,"compatible",comp,sizeof comp);
     p32(f,0); o=prop(b,o,"clock-frequency",f,4);
     o=prop(b,o,"name","",1);
@@ -50,6 +51,15 @@ static size_t make_dt(uint8_t *b) {
     p32(b+o,2); p32(b+o+4,0); o+=8;
     o=prop(b,o,"name","memory-map",11);
     o=prop(b,o,"MemoryMapReserved-0",reg,8);
+
+    /* The real M68 tree has a camin provider below arm-io. The direct XNU
+     * boot path must add the chip-revision property normally supplied by iBoot. */
+    p32(b+o,1); p32(b+o+4,1); o+=8;
+    o=prop(b,o,"name","arm-io",7);
+    p32(b+o,3); p32(b+o+4,0); o+=8;
+    o=prop(b,o,"name","camin",6);
+    o=prop(b,o,"compatible","camin,s5l8900x",15);
+    o=prop(b,o,"reg",reg,8);
     return o;
 }
 
@@ -66,6 +76,19 @@ int main(void) {
     CHECK(m.cpu.r[15] == r.entry_pa && m.cpu.r[0] == r.boot_args_pa, "register ABI\n");
     CHECK(r.ramdisk_va == r.virt_base + r.ramdisk_pa - r.phys_base, "RAMDisk alias\n");
     CHECK(r.framebuffer_pa && r.vram_bytes, "framebuffer layout\n");
+    CHECK(r.devicetree_size == make_dt(dt) + 40u,
+          "camin chip-revision property should expand DT by 40 bytes\n");
+    uint8_t *loaded_tree = m.ram + r.devicetree_pa - m.ram_base;
+    size_t camin = s5l_dt_path(loaded_tree, r.devicetree_size, "arm-io/camin");
+    uint32_t revision_len = 0;
+    uint8_t *revision = camin == DT_NO_NODE ? NULL :
+        s5l_dt_prop(loaded_tree, r.devicetree_size, camin,
+                    "chip-revision", &revision_len);
+    CHECK(revision && revision_len == 4u && s5l_dt_ld32(revision) == 1u,
+          "camin must expose supported EVT1 chip-revision\n");
+    CHECK(s5l_dt_ld32(m.ram + r.boot_args_pa - m.ram_base + 52u) ==
+              r.devicetree_size,
+          "boot arguments must publish the expanded device-tree size\n");
     s5l8900_free(&m); printf("bringup_os1: %s\n", failures ? "failed":"passed");
     return failures != 0;
 }
