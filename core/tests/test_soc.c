@@ -2998,13 +2998,13 @@ static void test_tvout_machine_routing_and_irq30(void) {
 
     s5l_window_t windows[S5L_WINDOW_MAX];
     unsigned nw = s5l8900_windows(&m, windows, S5L_WINDOW_MAX);
-    /* 26 fixed windows include the mapped clock1 controller, MBX aperture,
-     * all three SPI controllers, both PL080 DMACs, and the NAND FMC, in
-     * addition to the NOR, CLCD/TV-out, I2C/I2S, USB, VIC, power/GPIO,
+    /* 27 fixed windows include the mapped clock1 controller, CAMIN, MBX
+     * aperture, all three SPI controllers, both PL080 DMACs, and the NAND
+     * FMC, in addition to the NOR, CLCD/TV-out, I2C/I2S, USB, VIC, power/GPIO,
      * UART and timer windows. This count is a tripwire: a modelled device
      * cannot silently disappear from the bus map. */
-    CHECK(nw == m.stub_count + 26u,
-          "fixed device-window count=%u expect 24 (+%u stubs)",
+    CHECK(nw == m.stub_count + 27u,
+          "fixed device-window count=%u expect 27 (+%u stubs)",
           nw - m.stub_count, m.stub_count);
     bool have_ctrl = false, have_mixer = false, have_sdo = false;
     for (unsigned i = 0; i < nw && i < S5L_WINDOW_MAX; i++) {
