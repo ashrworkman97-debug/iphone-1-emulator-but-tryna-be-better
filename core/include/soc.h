@@ -2096,6 +2096,32 @@ uint32_t s5l_i2c_read(s5l_i2c_t *bus, uint32_t off);
 void     s5l_i2c_write(s5l_i2c_t *bus, uint32_t off, uint32_t val);
 bool     s5l_i2c_irq(const s5l_i2c_t *bus);
 
+/* -------------------------------- S5L8900 camera input / CIF receiver --- */
+/*
+ * The iPhone 1,1 device tree exposes camin,s5l8900x at physical 0x39700000,
+ * with interrupt 15 and power gate 3. The original 1A543a AppleH1CamIn driver
+ * maps this resource and accesses registers through +0x15c. Until the exact
+ * capture-completion and pixel-DMA semantics are implemented, retain the
+ * documented MMIO register bank without synthesizing IRQs or writing pixels.
+ */
+#define S5L8900_CAMIN_BASE       0x39700000u
+#define S5L8900_IRQ_CAMIN        15u
+#define S5L_CAMIN_REG_BYTES     0x160u
+#define S5L_CAMIN_REG_WORDS     (S5L_CAMIN_REG_BYTES / 4u)
+#define S5L_CAMIN_UNKNOWN_OFF   8u
+
+typedef struct {
+    uint32_t regs[S5L_CAMIN_REG_WORDS];
+    uint64_t reads, writes;
+    uint64_t unknown_reads, unknown_writes;
+    uint32_t unknown_off[S5L_CAMIN_UNKNOWN_OFF];
+    unsigned unknown_off_count;
+} s5l_camin_t;
+
+void     s5l_camin_reset(s5l_camin_t *camin);
+uint32_t s5l_camin_read(s5l_camin_t *camin, uint32_t off);
+void     s5l_camin_write(s5l_camin_t *camin, uint32_t off, uint32_t value);
+
 /* -------------------------------------------- Micron MT9D112 camera sensor ---
  *
  * The original iPhone's rear camera is a 2 MP Micron MT9D112. Its I2C address
@@ -4162,6 +4188,8 @@ typedef struct {
     s5l_clock_t clock;
     /* M68's rear camera sensor on I2C1; NULL on N82. */
     s5l_mt9d112_t *camera_sensor;
+    /* S5L8900 CIF register bank at /arm-io/camin (M68 camera input). */
+    s5l_camin_t camin;
     s5l_pcf50635_t pmu;
     /* The WM8991 on i2c0 address 0x1B, and the two I2S windows. The codec and
      * the transport are one unit and land together on purpose: a codec that
