@@ -79,6 +79,7 @@ static uint32_t g_watch[S5L_PRE_STEP_TARGET_MAX]; static unsigned g_watch_n;
 #define PC_LOG_MAX 8u
 static uint32_t g_pc_log[PC_LOG_MAX]; static unsigned g_pc_log_n;
 static uint32_t g_pc_dump[PC_LOG_MAX]; static unsigned g_pc_dump_n;
+static bool g_pc_log_r2;
 typedef struct { uint32_t pc, va, value; } pc_poke_t;
 static pc_poke_t g_pc_pokes[PC_LOG_MAX]; static unsigned g_pc_poke_n;
 static uint32_t g_break_pc; static const s5l8900_t *g_watch_m;
@@ -129,6 +130,8 @@ static void print_pc_log(s5l8900_t *m, uint32_t pc) {
     print_va_bytes(m, m->cpu.r[0], sizeof (uint8_t[48]), "r0");
     print_va_bytes(m, m->cpu.r[1], sizeof (uint8_t[48]), "r1");
     print_va_bytes(m, pc, sizeof (uint8_t[16]), "pc");
+    if (g_pc_log_r2)
+        print_va_bytes(m, m->cpu.r[2], 48u, "r2");
     for (unsigned i = 0u; i < g_pc_dump_n; i++)
         print_va_bytes(m, g_pc_dump[i], 48u, "extra");
     puts("");
@@ -248,6 +251,7 @@ static void usage(void) {
          "  --ram-mb N        RAM size for --load-only (use 256 for OS1 snapshot)\n"
          "  --load FILE       restore a full-machine snapshot\n"
          "  --mmio-watch ADDR log every access to the 4 KiB page containing ADDR\n"
+         "  --pc-log-r2    also dump 48 bytes at r2 on each --pc-log hit\n"
          "  --at STEP tap X Y inject a guest touchscreen tap at instruction STEP\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
          "  --nand FILE       load/save sparse physical NAND media\n"
@@ -399,6 +403,7 @@ int main(int argc,char **argv) {
             g_swi_log=fopen(argv[++i],"w"); if (!g_swi_log) { perror("--swi-log"); return 1; } }
         else if (!strcmp(argv[i],"--exec-pc")&&i+1<argc&&g_watch_n<S5L_PRE_STEP_TARGET_MAX-1u)
             g_watch[g_watch_n++]=g_exec_pc=(uint32_t)strtoul(argv[++i],NULL,0)&~1u;
+        else if (!strcmp(argv[i],"--pc-log-r2")) g_pc_log_r2=true;
         else if (!strcmp(argv[i],"--pc-log-dump")&&i+1<argc&&g_pc_dump_n<PC_LOG_MAX)
             g_pc_dump[g_pc_dump_n++]=(uint32_t)strtoul(argv[++i],NULL,0);
         else if (!strcmp(argv[i],"--pc-poke")&&i+3<argc&&g_pc_poke_n<PC_LOG_MAX) {
