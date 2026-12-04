@@ -18,6 +18,8 @@ uint8_t *s5l_dt_prop(uint8_t *b, size_t len, size_t off, const char *name,
                      uint32_t *value_len);
 bool s5l_dt_set_u32(uint8_t *b, size_t len, const char *path,
                     const char *prop, uint32_t value);
+bool s5l_dt_add_u32(uint8_t *b, size_t len, size_t capacity,
+                    const char *path, const char *name, uint32_t value);
 bool s5l_dt_set_reg(uint8_t *b, size_t len, const char *path,
                     const char *prop, uint32_t base, uint32_t size);
 bool s5l_dt_compatible_exact(uint8_t *b, size_t len, const char *path,
