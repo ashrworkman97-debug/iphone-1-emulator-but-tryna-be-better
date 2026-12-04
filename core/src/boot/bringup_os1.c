@@ -50,6 +50,27 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
     if (req->devicetree_size > UINT32_MAX)
         return fail(r, "device tree is too large");
 
+    /* AppleH1CamIn refuses to start unless its camin provider publishes a
+     * non-EVT0 chip-revision. The stock 1A543a tree omits that property, so
+     * supply the earliest supported stepping (EVT1) in the copied tree. */
+    size_t tree_size = req->devicetree_size;
+    uint8_t *source_tree = (uint8_t *)(uintptr_t)req->devicetree;
+    const size_t camin_node =
+        s5l_dt_path(source_tree, req->devicetree_size, "arm-io/camin");
+    bool add_camera_revision = false;
+    if (camin_node != DT_NO_NODE) {
+        uint32_t revision_len = 0;
+        if (!s5l_dt_prop(source_tree, req->devicetree_size, camin_node,
+                         "chip-revision", &revision_len)) {
+            if (tree_size > UINT32_MAX - 40u)
+                return fail(r, "camera device-tree property would overflow");
+            tree_size += 40u;
+            add_camera_revision = true;
+        } else if (revision_len != 4u) {
+            return fail(r, "invalid camin chip-revision property");
+        }
+    }
+
     macho_t image;
     macho_status_t ms = macho_parse(req->kernel, req->kernel_size, &image);
     if (ms != MACHO_OK)
@@ -79,7 +100,7 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
 
     uint32_t tree_pa, args_pa, rd_pa = 0, fb_pa = 0, top;
     if (!align32(ke, PAGE, &tree_pa) ||
-        !align32((uint64_t)tree_pa + req->devicetree_size, PAGE, &args_pa))
+        !align32((uint64_t)tree_pa + tree_size, PAGE, &args_pa))
         return fail(r, "layout alignment overflow");
     uint64_t cursor = (uint64_t)args_pa + PAGE;
     uint32_t rd_size = 0;
@@ -101,7 +122,7 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
         return fail(r, "static layout leaves less than 24 MB of DRAM");
     r->devicetree_pa = tree_pa;
     r->devicetree_va = OS1_VIRT_BASE + tree_pa - m->ram_base;
-    r->devicetree_size = (uint32_t)req->devicetree_size;
+    r->devicetree_size = (uint32_t)tree_size;
     r->boot_args_pa = args_pa;
     r->ramdisk_pa = rd_pa; r->ramdisk_va = rd_pa ?
         OS1_VIRT_BASE + rd_pa - m->ram_base : 0;
@@ -122,6 +143,10 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
     if (req->ramdisk_size) s5l8900_load(m, rd_pa, req->ramdisk, req->ramdisk_size);
 
     uint8_t *tree = m->ram + tree_pa - m->ram_base;
+    if (add_camera_revision &&
+        !s5l_dt_add_u32(tree, req->devicetree_size, tree_size,
+                        "arm-io/camin", "chip-revision", 1u))
+        return fail(r, "could not add camin chip-revision property");
     static const struct { const char *path, *prop; uint32_t value; } clocks[] = {
         {"", "clock-frequency", 103000000u},
         {"cpus/cpu0", "timebase-frequency", 6000000u},
@@ -132,31 +157,31 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
         {"cpus/cpu0", "fixed-frequency", 24000000u},
     };
     for (unsigned i = 0; i < sizeof clocks / sizeof clocks[0]; i++)
-        if (!s5l_dt_set_u32(tree, req->devicetree_size, clocks[i].path,
+        if (!s5l_dt_set_u32(tree, tree_size, clocks[i].path,
                             clocks[i].prop, clocks[i].value))
             return fail(r, "missing DT clock property %s", clocks[i].prop);
-    if (!s5l_dt_set_reg(tree, req->devicetree_size, "memory", "reg",
+    if (!s5l_dt_set_reg(tree, tree_size, "memory", "reg",
                         m->ram_base, m->ram_size))
         return fail(r, "missing memory reg");
     if (req->framebuffer &&
-        !s5l_dt_set_reg(tree, req->devicetree_size, "vram", "reg",
+        !s5l_dt_set_reg(tree, tree_size, "vram", "reg",
                         fb_pa, S5L_BRINGUP_VRAM_BYTES))
         return fail(r, "missing vram reg");
     if (req->debug_enabled &&
-        !s5l_dt_set_u32(tree, req->devicetree_size, "chosen",
+        !s5l_dt_set_u32(tree, tree_size, "chosen",
                         "debug-enabled", 1u))
         return fail(r, "missing chosen debug-enabled");
     if (req->ramdisk &&
-        !s5l_dt_memmap_add(tree, req->devicetree_size, "RAMDisk",
+        !s5l_dt_memmap_add(tree, tree_size, "RAMDisk",
                            r->ramdisk_va, rd_size))
         return fail(r, "missing RAMDisk memory-map slot");
     for (unsigned i = 0; i < req->unmatch_count; i++) {
         const char *path = req->unmatch ? req->unmatch[i] : NULL;
         size_t node = path && *path ?
-            s5l_dt_path(tree, req->devicetree_size, path) : DT_NO_NODE;
+            s5l_dt_path(tree, tree_size, path) : DT_NO_NODE;
         uint32_t vl = 0;
         uint8_t *p = node == DT_NO_NODE ? NULL :
-            s5l_dt_prop(tree, req->devicetree_size, node, "compatible", &vl);
+            s5l_dt_prop(tree, tree_size, node, "compatible", &vl);
         if (!p || !vl)
             return fail(r, "cannot un-match /%s", path ? path : "");
         p[0] = 'x';
@@ -176,7 +201,7 @@ bool s5l_os1_boot(s5l8900_t *m, const s5l_os1_request_t *req,
     s5l_dt_st32(args + 36, req->fb_height);
     s5l_dt_st32(args + 40, 32u);
     s5l_dt_st32(args + 48, r->devicetree_va);
-    s5l_dt_st32(args + 52, (uint32_t)req->devicetree_size);
+    s5l_dt_st32(args + 52, (uint32_t)tree_size);
     if (req->cmdline) {
         size_t n = strlen(req->cmdline);
         if (n > 255u) n = 255u;

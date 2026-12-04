@@ -3,6 +3,8 @@ name: Build downloadable iPhone OS 1.0 emulator
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

@@ -78,6 +78,12 @@ static bool break_hook(void *ctx) { (void)ctx; g_break_hit=true; return false; }
 static uint32_t g_watch[S5L_PRE_STEP_TARGET_MAX]; static unsigned g_watch_n;
 #define PC_LOG_MAX 8u
 static uint32_t g_pc_log[PC_LOG_MAX]; static unsigned g_pc_log_n;
+static uint32_t g_pc_dump[PC_LOG_MAX]; static unsigned g_pc_dump_n;
+static bool g_pc_log_r2;
+typedef struct { uint32_t pc, va, value; } pc_poke_t;
+static pc_poke_t g_pc_pokes[PC_LOG_MAX]; static unsigned g_pc_poke_n;
+typedef struct { uint32_t pc, reg, value; } pc_reg_set_t;
+static pc_reg_set_t g_pc_reg_sets[PC_LOG_MAX]; static unsigned g_pc_reg_set_n;
 static uint32_t g_break_pc; static const s5l8900_t *g_watch_m;
 static uint32_t g_exec_pc, g_swi_pc; static FILE *g_swi_log;
 static int g_break_swi; static bool g_break_swi_set; static uint32_t g_break_swi_ttbr0;
@@ -90,6 +96,14 @@ static bool read_va32(s5l8900_t *m, uint32_t va, uint32_t *out) {
 static void print_va_str(FILE *o, s5l8900_t *m, uint32_t va) {
     for (unsigned i=0;i<256;i+=4) { uint32_t w; if (!read_va32(m,va+i,&w)) { fputc('?',o); return; }
         for (unsigned b=0;b<4;b++) { char c=(char)(w>>(8*b)); if (!c) return; fputc(c,o); } }
+}
+static bool write_va32(s5l8900_t *m, uint32_t va, uint32_t value) {
+    uint32_t pa;
+    if (!m || arm_mmu_translate(&m->cpu, va, ARM_ACCESS_WRITE, true, &pa) != 0 ||
+        pa < m->ram_base || (uint64_t)pa - m->ram_base + 4u > m->ram_size)
+        return false;
+    memcpy(m->ram + (pa - m->ram_base), &value, sizeof value);
+    return true;
 }
 static bool print_va_bytes(s5l8900_t *m, uint32_t va, unsigned len,
                            const char *name) {
@@ -118,10 +132,31 @@ static void print_pc_log(s5l8900_t *m, uint32_t pc) {
     print_va_bytes(m, m->cpu.r[0], sizeof (uint8_t[48]), "r0");
     print_va_bytes(m, m->cpu.r[1], sizeof (uint8_t[48]), "r1");
     print_va_bytes(m, pc, sizeof (uint8_t[16]), "pc");
+    if (g_pc_log_r2)
+        print_va_bytes(m, m->cpu.r[2], 48u, "r2");
+    for (unsigned i = 0u; i < g_pc_dump_n; i++)
+        print_va_bytes(m, g_pc_dump[i], 48u, "extra");
     puts("");
 }
 static bool watch_hook(void *ctx) {
     (void)ctx; s5l8900_t *m=(s5l8900_t*)g_watch_m; uint32_t pc=m->cpu.r[15]&~1u;
+    for (unsigned i = 0u; i < g_pc_reg_set_n; i++) {
+        if (g_pc_reg_sets[i].pc != pc) continue;
+        m->cpu.r[g_pc_reg_sets[i].reg] = g_pc_reg_sets[i].value;
+        fprintf(stderr, "PCREG pc=%08x r%u=%08x\\n",
+                pc, g_pc_reg_sets[i].reg, g_pc_reg_sets[i].value);
+    }
+    for (unsigned i = 0u; i < g_pc_poke_n; i++) {
+        if (g_pc_pokes[i].pc != pc) continue;
+        if (!write_va32(m, g_pc_pokes[i].va, g_pc_pokes[i].value)) {
+            fprintf(stderr, "PCPOKE failed pc=%08x va=%08x\\n",
+                    pc, g_pc_pokes[i].va);
+            g_break_hit = true;
+            return false;
+        }
+        fprintf(stderr, "PCPOKE pc=%08x va=%08x value=%08x\\n",
+                pc, g_pc_pokes[i].va, g_pc_pokes[i].value);
+    }
     print_pc_log(m, pc);
     if (g_break_pc && pc==g_break_pc) { g_break_hit=true; return false; }
     if (g_exec_pc && pc==g_exec_pc) {
@@ -220,6 +255,14 @@ static bool save_checkpoint_pair(s5l8900_t *m, const char *snapshot_path,
 
 static void usage(void) {
     puts("iphone1 --board m68|n82 --kernel PATH --devicetree PATH [options]\n"
+         "  --load-only       restore --load without booting kernel/devicetree\n"
+         "  --ignore-spin     do not stop on repeated guest PCs; --steps still limits execution\n"
+         "  --pc-set-reg PC N VALUE set guest CPU rN at a watched PC (diagnostic only)\n"
+         "  --ram-mb N        RAM size for --load-only (use 256 for OS1 snapshot)\n"
+         "  --load FILE       restore a full-machine snapshot\n"
+         "  --mmio-watch ADDR log every access to the 4 KiB page containing ADDR\n"
+         "  --pc-log-r2    also dump 48 bytes at r2 on each --pc-log hit\n"
+         "  --at STEP tap X Y inject a guest touchscreen tap at instruction STEP\n"
          "  --cpi N           cycles per retired instruction, 1..16, default 1\n"
          "  --nand FILE       load/save sparse physical NAND media\n"
          "  --dump-ram FILE  write the guest RAM image when the run ends");
@@ -272,7 +315,7 @@ static bool input_touch(s5l8900_t *m, const input_event_t *event) {
 
 int main(int argc,char **argv) {
     const char *board_name=NULL,*kp=NULL,*dp=NULL,*rp=NULL,*cmd=NULL,*serial=NULL,*shot=NULL;
-    bool load_only=false;
+    bool load_only=false, ignore_spin=false;
     uint64_t steps=200000000ull; unsigned ram_mb=0,vd=0,cpi=1; bool fb=true,debug=false,trace=false;
     uint32_t break_pc=0; uint64_t trace_from=UINT64_MAX; unsigned trace_last=256;
     uint32_t dump[8]; unsigned dump_n=0;
@@ -304,6 +347,7 @@ int main(int argc,char **argv) {
         }
         else if (!strcmp(argv[i],"--load")&&i+1<argc) load_path=argv[++i];
         else if (!strcmp(argv[i],"--load-only")) load_only=true;
+        else if (!strcmp(argv[i],"--ignore-spin")) ignore_spin=true;
         else if (!strcmp(argv[i],"--nand")&&i+1<argc) nand_path=argv[++i];
         else if (!strcmp(argv[i],"--audio-wav")&&i+1<argc) audio_wav=argv[++i];
         else if (!strcmp(argv[i],"--at")&&i+2<argc) {
@@ -370,6 +414,22 @@ int main(int argc,char **argv) {
             g_swi_log=fopen(argv[++i],"w"); if (!g_swi_log) { perror("--swi-log"); return 1; } }
         else if (!strcmp(argv[i],"--exec-pc")&&i+1<argc&&g_watch_n<S5L_PRE_STEP_TARGET_MAX-1u)
             g_watch[g_watch_n++]=g_exec_pc=(uint32_t)strtoul(argv[++i],NULL,0)&~1u;
+        else if (!strcmp(argv[i],"--pc-log-r2")) g_pc_log_r2=true;
+        else if (!strcmp(argv[i],"--pc-log-dump")&&i+1<argc&&g_pc_dump_n<PC_LOG_MAX)
+            g_pc_dump[g_pc_dump_n++]=(uint32_t)strtoul(argv[++i],NULL,0);
+        else if (!strcmp(argv[i],"--pc-poke")&&i+3<argc&&g_pc_poke_n<PC_LOG_MAX) {
+            pc_poke_t *p = &g_pc_pokes[g_pc_poke_n++];
+            p->pc = (uint32_t)strtoul(argv[++i],NULL,0) & ~1u;
+            p->va = (uint32_t)strtoul(argv[++i],NULL,0);
+            p->value = (uint32_t)strtoul(argv[++i],NULL,0);
+        }
+        else if (!strcmp(argv[i],"--pc-set-reg")&&i+3<argc&&g_pc_reg_set_n<PC_LOG_MAX) {
+            pc_reg_set_t *p = &g_pc_reg_sets[g_pc_reg_set_n++];
+            p->pc = (uint32_t)strtoul(argv[++i],NULL,0) & ~1u;
+            p->reg = (uint32_t)strtoul(argv[++i],NULL,0);
+            p->value = (uint32_t)strtoul(argv[++i],NULL,0);
+            if (p->reg > 15u) { fprintf(stderr,"invalid CPU register index\\n"); return 2; }
+        }
         else if (!strcmp(argv[i],"--pc-log")&&i+1<argc) {
             if (g_pc_log_n >= PC_LOG_MAX ||
                 g_watch_n >= S5L_PRE_STEP_TARGET_MAX - 1u) {
@@ -561,7 +621,7 @@ int main(int argc,char **argv) {
         uint32_t win=m.cpu.r[15]&~63u;
         if (win==last_window) same++; else same=0; last_window=win;
         if (st!=ARM_OK) { reason=status_name(st); break; }
-        if (same>=20 && slice>1) { reason="spin"; break; }
+        if (!ignore_spin && same>=20 && slice>1) { reason="spin"; break; }
         if (!n) break;
     }
     printf("\nreason=%s instructions=%llu pc=0x%08x cpsr=0x%08x\n",reason,
