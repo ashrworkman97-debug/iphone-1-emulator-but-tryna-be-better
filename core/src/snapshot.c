@@ -150,6 +150,7 @@ SNAP_SIZE_GUARD(s5l_pl080_chan_t,  40,    "snap_pl080");
 SNAP_SIZE_GUARD(s5l_pl080_t,       496,   "snap_pl080");
 SNAP_SIZE_GUARD(s5l_fmc_t,        2184,   "snap_fmc");
 SNAP_SIZE_GUARD(s5l_clock_t,       152,   "snap_clock");
+SNAP_SIZE_GUARD(s5l_camin_t,        424,   "snap_camin");
 SNAP_SIZE_GUARD(s5l_nor_entry_t,   12,    "snap_nor");
 SNAP_SIZE_GUARD(s5l_nor_t,         208,   "snap_nor");
 SNAP_SIZE_GUARD(s5l_stub_t,        56,    "snap_stubs");
@@ -227,13 +228,15 @@ SNAP_SIZE_GUARD(s5l_mtz1_t,        1512,   "snap_mtz1");
  * program buffer, because a checkpoint may occur halfway through DMA writes. */
 /* +8 bytes: M68's heap-owned camera sensor pointer is host wiring; its
  * register image is serialized by snap_mt9d112(), not by raw struct copy. */
-SNAP_SIZE_GUARD(s5l8900_t,         130104, "snap_mach");
+/* +424 bytes add the inline CAMIN register shadow and bounded access history. */
+SNAP_SIZE_GUARD(s5l8900_t,         130528, "snap_mach");
 #endif
 
 #define SNAPSHOT_LEGACY_V39 39u
 #define SNAPSHOT_LEGACY_V46 46u
 #define SNAPSHOT_LEGACY_V47 47u
 #define SNAPSHOT_LEGACY_V48 48u
+#define SNAPSHOT_LEGACY_V49 49u
 #define SNAPSHOT_LEGACY_V45 45u
 
 /* ---------------------------------------------------------------- the IO --- */
@@ -1325,6 +1328,17 @@ static void snap_clock(sn_io_t *io, s5l_clock_t *clock) {
         io->err = SNAP_ERR_CORRUPT;
 }
 
+static void snap_camin(sn_io_t *io, s5l_camin_t *camin) {
+    for (unsigned i = 0; i < S5L_CAMIN_REG_WORDS; i++) F32(camin->regs[i]);
+    F64(camin->reads); F64(camin->writes);
+    F64(camin->unknown_reads); F64(camin->unknown_writes);
+    FA32(camin->unknown_off, S5L_CAMIN_UNKNOWN_OFF);
+    F32(camin->unknown_off_count);
+    if (sn_reading(io) && io->err == SNAP_OK &&
+        camin->unknown_off_count > S5L_CAMIN_UNKNOWN_OFF)
+        io->err = SNAP_ERR_CORRUPT;
+}
+
 static void snap_fmc(sn_io_t *io, s5l_fmc_t *f) {
     F32(f->config); F32(f->control); F32(f->command); F32(f->address);
     F32(f->address_count); F32(f->data_count); F32(f->status);
@@ -1414,6 +1428,13 @@ static void snap_mach(sn_io_t *io, s5l8900_t *m) {
     if (io->mode == SN_LOAD && m->camera_sensor)
         s5l_mt9d112_clock_gates(m->camera_sensor,
             m->clock.regs[S5L8900_CLOCK_CL2_GATES >> 2]);
+
+    if (!sn_reading(io) || io->version >= 50u) {
+        snap_camin(io, &m->camin);
+    } else if (io->mode == SN_LOAD) {
+        /* v49 predates the CAMIN model; retain a clean reset register bank. */
+        s5l_camin_reset(&m->camin);
+    }
 
     F64(m->unmapped_reads);
     F64(m->unmapped_writes);
@@ -1710,6 +1731,7 @@ static void snap_header(sn_io_t *io, uint64_t *payload_len) {
         if (memcmp(magic, SNAPSHOT_MAGIC, SNAPSHOT_MAGIC_LEN) != 0)
             io->err = SNAP_ERR_MAGIC;
         else if (version != SNAPSHOT_VERSION &&
+                 version != SNAPSHOT_LEGACY_V49 &&
                  version != SNAPSHOT_LEGACY_V48 &&
                  version != SNAPSHOT_LEGACY_V47 &&
                  version != SNAPSHOT_LEGACY_V46 &&
@@ -1767,6 +1789,7 @@ static bool snap_machine_valid(const s5l8900_t *m) {
         m->uart0.rx_count > UART_RX_FIFO || m->uart0.rx_head >= UART_RX_FIFO ||
         m->uart4.rx_count > UART_RX_FIFO || m->uart4.rx_head >= UART_RX_FIFO ||
         m->nor.image_count > S5L_NOR_MAX_IMAGES ||
+        m->camin.unknown_off_count > S5L_CAMIN_UNKNOWN_OFF ||
         m->unmapped_addr_count > S5L_UNMAPPED_LOG || m->dev_count > S5L_DEVLOG)
         return false;
     for (unsigned i = 0; i < S5L8900_I2C_COUNT; i++)
