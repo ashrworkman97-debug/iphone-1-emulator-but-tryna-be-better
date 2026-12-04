@@ -154,3 +154,54 @@ bool s5l_dt_memmap_add(uint8_t *b, size_t len, const char *key,
     s5l_dt_st32(b + slot + DT_PROP_HDR + 4u, size);
     return true;
 }
+
+
+/* Add a 32-bit property without changing the flat-tree format. The caller
+ * reserves 40 bytes at the end of the copied tree; this routine inserts the
+ * property at the end of the selected node's property list and shifts the
+ * remaining tree (including child nodes) as one bounded block. */
+bool s5l_dt_add_u32(uint8_t *b, size_t len, size_t capacity,
+                    const char *path, const char *name, uint32_t value) {
+    if (!b || !path || !name || strlen(name) >= DT_NAME_LEN)
+        return false;
+
+    const size_t node = s5l_dt_path(b, len, path);
+    if (node == DT_NO_NODE)
+        return false;
+
+    uint32_t existing_len = 0;
+    uint8_t *existing = s5l_dt_prop(b, len, node, name, &existing_len);
+    if (existing)
+        return existing_len == 4u
+                   ? (s5l_dt_st32(existing, value), true)
+                   : false;
+
+    uint32_t n_props = 0, n_children = 0;
+    size_t insert = s5l_dt_header(b, len, node, &n_props, &n_children);
+    (void)n_children;
+    if (!insert || n_props >= 4096u)
+        return false;
+
+    for (uint32_t i = 0; i < n_props; ++i) {
+        if (insert > len || len - insert < DT_PROP_HDR)
+            return false;
+        const uint32_t n =
+            s5l_dt_ld32(b + insert + DT_NAME_LEN) & 0x7fffffffu;
+        const size_t padded = ((size_t)n + 3u) & ~(size_t)3u;
+        if (padded > len - insert - DT_PROP_HDR)
+            return false;
+        insert += DT_PROP_HDR + padded;
+    }
+
+    const size_t property_size = DT_PROP_HDR + 4u;
+    if (len > capacity || property_size > capacity - len)
+        return false;
+
+    memmove(b + insert + property_size, b + insert, len - insert);
+    memset(b + insert, 0, property_size);
+    memcpy(b + insert, name, strlen(name));
+    s5l_dt_st32(b + insert + DT_NAME_LEN, 4u);
+    s5l_dt_st32(b + insert + DT_PROP_HDR, value);
+    s5l_dt_st32(b + node, n_props + 1u);
+    return true;
+}
