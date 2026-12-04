@@ -78,6 +78,7 @@ static bool break_hook(void *ctx) { (void)ctx; g_break_hit=true; return false; }
 static uint32_t g_watch[S5L_PRE_STEP_TARGET_MAX]; static unsigned g_watch_n;
 #define PC_LOG_MAX 8u
 static uint32_t g_pc_log[PC_LOG_MAX]; static unsigned g_pc_log_n;
+static uint32_t g_pc_dump[PC_LOG_MAX]; static unsigned g_pc_dump_n;
 static uint32_t g_break_pc; static const s5l8900_t *g_watch_m;
 static uint32_t g_exec_pc, g_swi_pc; static FILE *g_swi_log;
 static int g_break_swi; static bool g_break_swi_set; static uint32_t g_break_swi_ttbr0;
@@ -118,6 +119,8 @@ static void print_pc_log(s5l8900_t *m, uint32_t pc) {
     print_va_bytes(m, m->cpu.r[0], sizeof (uint8_t[48]), "r0");
     print_va_bytes(m, m->cpu.r[1], sizeof (uint8_t[48]), "r1");
     print_va_bytes(m, pc, sizeof (uint8_t[16]), "pc");
+    for (unsigned i = 0u; i < g_pc_dump_n; i++)
+        print_va_bytes(m, g_pc_dump[i], 48u, "extra");
     puts("");
 }
 static bool watch_hook(void *ctx) {
@@ -375,6 +378,8 @@ int main(int argc,char **argv) {
             g_swi_log=fopen(argv[++i],"w"); if (!g_swi_log) { perror("--swi-log"); return 1; } }
         else if (!strcmp(argv[i],"--exec-pc")&&i+1<argc&&g_watch_n<S5L_PRE_STEP_TARGET_MAX-1u)
             g_watch[g_watch_n++]=g_exec_pc=(uint32_t)strtoul(argv[++i],NULL,0)&~1u;
+        else if (!strcmp(argv[i],"--pc-log-dump")&&i+1<argc&&g_pc_dump_n<PC_LOG_MAX)
+            g_pc_dump[g_pc_dump_n++]=(uint32_t)strtoul(argv[++i],NULL,0);
         else if (!strcmp(argv[i],"--pc-log")&&i+1<argc) {
             if (g_pc_log_n >= PC_LOG_MAX ||
                 g_watch_n >= S5L_PRE_STEP_TARGET_MAX - 1u) {
