@@ -272,6 +272,7 @@ static bool input_touch(s5l8900_t *m, const input_event_t *event) {
 
 int main(int argc,char **argv) {
     const char *board_name=NULL,*kp=NULL,*dp=NULL,*rp=NULL,*cmd=NULL,*serial=NULL,*shot=NULL;
+    bool load_only=false;
     uint64_t steps=200000000ull; unsigned ram_mb=0,vd=0,cpi=1; bool fb=true,debug=false,trace=false;
     uint32_t break_pc=0; uint64_t trace_from=UINT64_MAX; unsigned trace_last=256;
     uint32_t dump[8]; unsigned dump_n=0;
@@ -302,6 +303,7 @@ int main(int argc,char **argv) {
             save_path = argv[++i];
         }
         else if (!strcmp(argv[i],"--load")&&i+1<argc) load_path=argv[++i];
+        else if (!strcmp(argv[i],"--load-only")) load_only=true;
         else if (!strcmp(argv[i],"--nand")&&i+1<argc) nand_path=argv[++i];
         else if (!strcmp(argv[i],"--audio-wav")&&i+1<argc) audio_wav=argv[++i];
         else if (!strcmp(argv[i],"--at")&&i+2<argc) {
@@ -385,12 +387,17 @@ int main(int argc,char **argv) {
         else { usage(); return 2; }
     }
     const s5l_board_t *b=s5l_board_find(board_name);
-    if (!b||!kp||!dp) { usage(); return 2; }
-    blob_t k=read_blob(kp), d=read_blob(dp), rd=rp?read_blob(rp):(blob_t){0};
-    if (!k.p||!d.p||(rp&&!rd.p)) { free(k.p);free(d.p);free(rd.p);return 1; }
-    char why[256];
-    if (!s5l_board_check_devicetree(b,d.p,d.n,why,sizeof why)) {
-        fprintf(stderr,"device tree rejected: %s\n",why); return 1;
+    if (!b || (load_only ? !load_path : (!kp || !dp))) { usage(); return 2; }
+    blob_t k={0}, d={0}, rd={0};
+    if (!load_only) {
+        k=read_blob(kp);
+        d=read_blob(dp);
+        rd=rp?read_blob(rp):(blob_t){0};
+        if (!k.p||!d.p||(rp&&!rd.p)) { free(k.p);free(d.p);free(rd.p);return 1; }
+        char why[256];
+        if (!s5l_board_check_devicetree(b,d.p,d.n,why,sizeof why)) {
+            fprintf(stderr,"device tree rejected: %s\n",why); return 1;
+        }
     }
     s5l8900_t m;
     if (!s5l_board_init(b,&m,ram_mb?ram_mb<<20:0)) {
@@ -421,21 +428,25 @@ int main(int argc,char **argv) {
         }
     }
     m.trace_devices=trace; m.mtz1.trace=trace; m.mmio_watch_page=mmio_watch;
-    s5l_os1_request_t q={k.p,k.n,d.p,d.n,rd.p,rd.n,cmd,fb,vd,b->lcd_width,b->lcd_height,debug,
-                         unmatch,unmatch_n};
-    s5l_os1_result_t r;
-    if (!s5l_os1_boot(&m,&q,&r)) { fprintf(stderr,"boot failed: %s\n",r.detail);
-        s5l8900_free(&m); return 1; }
-    printf("layout virt_base=0x%08x phys_base=0x%08x ram_size=0x%08x\n",
-           r.virt_base,r.phys_base,r.ram_size);
-    printf("kernel_begin_pa=0x%08x kernel_end_pa=0x%08x entry_pa=0x%08x entry_va=0x%08x\n",
-           r.kernel_begin_pa,r.kernel_end_pa,r.entry_pa,r.entry_va);
-    printf("devicetree_pa=0x%08x devicetree_va=0x%08x devicetree_size=0x%08x\n",
-           r.devicetree_pa,r.devicetree_va,r.devicetree_size);
-    printf("boot_args_pa=0x%08x ramdisk_pa=0x%08x ramdisk_va=0x%08x ramdisk_size=0x%08x\n",
-           r.boot_args_pa,r.ramdisk_pa,r.ramdisk_va,r.ramdisk_size);
-    printf("framebuffer_pa=0x%08x vram_bytes=0x%08x top_of_kernel_data_pa=0x%08x cmdline=\"%s\"\n",
-           r.framebuffer_pa,r.vram_bytes,r.top_of_kernel_data_pa,r.cmdline);
+    if (!load_only) {
+        s5l_os1_request_t q={k.p,k.n,d.p,d.n,rd.p,rd.n,cmd,fb,vd,b->lcd_width,b->lcd_height,debug,
+                             unmatch,unmatch_n};
+        s5l_os1_result_t r;
+        if (!s5l_os1_boot(&m,&q,&r)) { fprintf(stderr,"boot failed: %s\n",r.detail);
+            s5l8900_free(&m); return 1; }
+        printf("layout virt_base=0x%08x phys_base=0x%08x ram_size=0x%08x\n",
+               r.virt_base,r.phys_base,r.ram_size);
+        printf("kernel_begin_pa=0x%08x kernel_end_pa=0x%08x entry_pa=0x%08x entry_va=0x%08x\n",
+               r.kernel_begin_pa,r.kernel_end_pa,r.entry_pa,r.entry_va);
+        printf("devicetree_pa=0x%08x devicetree_va=0x%08x devicetree_size=0x%08x\n",
+               r.devicetree_pa,r.devicetree_va,r.devicetree_size);
+        printf("boot_args_pa=0x%08x ramdisk_pa=0x%08x ramdisk_va=0x%08x ramdisk_size=0x%08x\n",
+               r.boot_args_pa,r.ramdisk_pa,r.ramdisk_va,r.ramdisk_size);
+        printf("framebuffer_pa=0x%08x vram_bytes=0x%08x top_of_kernel_data_pa=0x%08x cmdline=\"%s\"\n",
+               r.framebuffer_pa,r.vram_bytes,r.top_of_kernel_data_pa,r.cmdline);
+    } else {
+        fprintf(stderr,"initialized M68 hardware model for full-machine checkpoint restore\n");
+    }
     if (load_path) {
         snapshot_status_t ss = snapshot_load(&m, load_path);
         if (ss != SNAP_OK) {
