@@ -1,6 +1,6 @@
 #include "bringup_os1.h"
 #include "bringup.h"
-#include "dt_patch.h"
+#include "../src/boot/dt_patch.h"
 #include <stdio.h>
 #include <string.h>
 
